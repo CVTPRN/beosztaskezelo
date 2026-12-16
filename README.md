@@ -22,7 +22,7 @@ Az első indítás lefuttatja a migrációkat és létrehozza a fiktív osztály
 Kézi telepítés: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python -m uvicorn backend.app:app --host 127.0.0.1`.
 
 Adatbázis újralétrehozása: `.venv/bin/python -m scripts.seed_fake --reset [--demo-activity]`
-(a `--demo-activity` a következő hónapra 25 dolgozónál túlóravállalást is rögzít).
+(a `--demo-activity` a teljes fiktív tesztforgatókönyvet is lejátssza, ~2–3 perc – lásd lent).
 
 ### Docker
 ```bash
@@ -38,6 +38,19 @@ Jelszó helyi futtatásnál: `Helyi-demo-2026!` (vagy a megadott `DEMO_PASSWORD`
 | `admin` | adminisztrátor (teljes konfiguráció, fiókok, auditnapló) |
 | `vezeto` | vezető: beosztás szerkesztése, generálás, jóváhagyás, publikálás, kérelmek |
 | `dolgozo` (= `dolgozo001`), `dolgozo001`–`dolgozo095` | dolgozó: saját beosztás, igénynaptár, kérelmek, műszakpiac |
+| `vezeto2`, `dolgozo096` | csak a `--demo-activity` forgatókönyv után: második vezető, új belépő |
+
+### Tesztforgatókönyv (`--demo-activity`)
+A [scripts/demo_scenario.py](scripts/demo_scenario.py) a valódi API-n keresztül, a megfelelő szerepkörrel bejelentkezve hozza létre az adatokat (validáció, értesítések, audit, verziók, órakeret-egyenlegek ugyanúgy keletkeznek, mint kézi használatnál). A hónapok a mai naphoz igazodnak:
+
+| Hónap | Állapot | Mit lehet rajta kipróbálni |
+|---|---|---|
+| előző | publikált | jóváhagyott/elutasított/visszavont távollétek, befagyasztott órakeret → áthozat, értékelések |
+| aktuális | publikált | igénynaptár-adatok, zárolt műszakok, műszakpiac (nyitott felajánlások – egyet a `dolgozo` át is vehet, a többi kompetencia miatt elutasul), átadás jóváhagyásra vár / jóváhagyva / elutasítva, csere minden állapotban, vezetői átosztás, műszakkal ütköző függő szabadság (jóváhagyása hibát ad), inaktivált dolgozó jövőbeli műszakokkal |
+| következő | tervezet, nyitott igényleadás | igények minden állapotban (véglegesítve / minimum alatt / mindent vállal / semmi), kérelmek minden típusban és állapotban, egyéni órakeret, létszám-felülírások, áthelyezett nap, két generálási futás (egy alkalmazva), kézi mentés és módosítás – jóváhagyható és publikálható |
+| azutáni | üres | igényleadás és generálás a nulláról |
+
+Különleges fiókok: `dolgozo` – a mai napig megtekintett naptár után módosult műszak, elfogadásra váró bejövő és saját kimenő csere, olvasatlan értesítések, félkész (nem véglegesített) igények a következő hónapra; `dolgozo002` – véglegesített igények; `dolgozo096` – új, 50%-os belépő; `vezeto2` – második vezető; `regi.fiok` és az inaktivált dolgozó fiókja – belépés elutasítva. A futás végén a szkript kiírja, kik kaptak egyedi beállítást (egyéni keret, túlóratiltás, kompetencia-kivétel).
 
 ## Fő funkciók
 - **Szervezet:** részlegek, pozíciók (összevont egységek, pl. F/6+F/ül), min/max létszám (18/29 fő műszakonként), eltérő létszámszabályok dátumra, ünnepnapra, időszakra, a hét napjára, műszaktípusra.
