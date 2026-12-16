@@ -1,87 +1,194 @@
+// Entry point: session, hash router, navigation, badges and global event handling.
 "use strict";
-const $=s=>document.querySelector(s), esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const labels={absence:"Távollét",day_off:"Szabadnap",shift_request:"Műszakigény",swap:"Műszakcsere",overtime:"Túlóra",sick:"Betegség",idea:"Ötlet",offer:"Felajánlás"};
-const statuses={pending:"Függőben",approved:"Jóváhagyva",rejected:"Elutasítva",cancelled:"Visszavonva"};
-const menu=[["overview","◫","Áttekintés"],["schedule","▦","Beosztás"],["staff","♙","Munkatársak"],["requests","✓","Kérelmek"],["market","⇄","Műszakpiactér"],["preferences","◷","Preferenciák"],["documents","▤","Eljárásrend"],["devices","⊕","Eszközök"],["evaluations","★","Értékelés"],["ideas","◇","Ötletek"],["notifications","●","Értesítések"],["audit","≡","Napló"]];
-let session=null, page="overview", month=(d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"))(new Date()), emps=[], positions=[], epoch=0;
-const isAdmin=()=>session?.role==="admin";
-const toast=(text,error=false)=>{const t=$("#toast");t.textContent=text;t.className=error?"error":"";t.hidden=false;};
-const pill=(v,kind="")=>`<span class="pill ${esc(kind)}">${esc(v)}</span>`;
-const status=v=>pill(statuses[v]||v,v==="approved"?"good":v==="pending"?"wait":"bad");
-const button=(text,action,cls="ghost")=>`<button class="${cls}" data-action="${esc(action)}">${esc(text)}</button>`;
-const empty=(text="Nincs megjeleníthető adat.")=>`<div class="empty-state">${esc(text)}</div>`;
-const table=(heads,body)=>`<div class="table-wrap"><table><thead><tr>${heads.map(x=>`<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`;
-const panel=(title,body,actions="")=>`<div class="panel"><div class="panel-head"><h2>${esc(title)}</h2><div class="actions">${actions}</div></div>${body}</div>`;
-const opt=(values,selected)=>values.map(([k,v])=>`<option value="${esc(k)}" ${String(k)===String(selected)?"selected":""}>${esc(v)}</option>`).join("");
-const input=(label,name,type="text",value="",extra="")=>`<label>${esc(label)}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
-const select=(label,name,values,selected)=>`<label>${esc(label)}<select name="${name}">${opt(values,selected)}</select></label>`;
-const textarea=(label,name,value="")=>`<label>${esc(label)}<textarea name="${name}" maxlength="10000">${esc(value)}</textarea></label>`;
-const get=path=>api(path);
-async function api(path,method="GET",body){
- const h={};if(body!==undefined)h["Content-Type"]="application/json";if(session?.csrf)h["X-CSRF-Token"]=session.csrf;
- const r=await fetch("/api"+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)});
- if(!r.ok){const j=await r.json().catch(()=>({}));if(r.status===401&&path!=="/login")showLogin();throw Error(typeof j.detail==="string"?j.detail:Array.isArray(j.detail)&&j.detail.length?"Érvénytelen adat: "+j.detail.map(x=>(x.loc||[]).slice(-1)[0]+" – "+x.msg).join("; "):"A kérés sikertelen ("+r.status+").");}
- return r.json();
-}
-function showLogin(){session=null;$("#app").hidden=true;$("#login").hidden=false;}
-async function boot(s){session=s;$("#login").hidden=true;$("#app").hidden=false;$("#identity").textContent=s.username+" · "+(isAdmin()?"Adminisztrátor":"Dolgozó");$("#month").value=month;$("#today").textContent=new Intl.DateTimeFormat("hu-HU",{dateStyle:"full"}).format(new Date());page="overview";await render();}
-$("#login-form").addEventListener("submit",async e=>{e.preventDefault();$("#login-error").textContent="";try{await boot(await api("/login","POST",Object.fromEntries(new FormData(e.target))));e.target.reset();}catch(err){$("#login-error").textContent=err.message;}});
-$("#logout").onclick=async()=>{try{await api("/logout","POST");showLogin();}catch(e){toast(e.message,true);}};
-$("#month").onchange=()=>{if($("#month").value){month=$("#month").value;render();}};
-$("#close").onclick=()=>$("#modal").close();
-function modal(title,body,handler){
- $("#modal-title").textContent=title;$("#modal-form").innerHTML=body+'<p class="error" role="alert" id="modal-error"></p><div class="actions"><button type="button" class="ghost" id="cancel">Mégse</button><button class="primary">Mentés</button></div>';
- $("#cancel").onclick=()=>$("#modal").close();
- $("#modal-form").onsubmit=async e=>{e.preventDefault();const submit=e.target.querySelector('button.primary');submit.disabled=true;try{await handler(new FormData(e.target));$("#modal").close();toast("Sikeresen mentve.");await render();}catch(err){$("#modal-error").textContent=err.message;}finally{submit.disabled=false;}};
- $("#modal").showModal();
-}
-async function render(){if(!session)return;const id=++epoch;
- $("#nav").innerHTML=menu.filter(x=>x[0]!=="audit"||isAdmin()).map(([k,icon,label])=>`<button class="${page===k?"active":""}" data-nav="${k}"><span aria-hidden="true">${icon}</span>${label}</button>`).join("");
- $("#page-title").textContent=menu.find(x=>x[0]===page)[2];$("#content").innerHTML='<div class="panel muted">Betöltés…</div>';
- try{let html=await views[page]();if(id===epoch)$("#content").innerHTML=html;}catch(e){if(id===epoch)$("#content").innerHTML=panel("Betöltési hiba",`<p class="error">${esc(e.message)}</p>`);}
-}
-async function staffData(){[emps,positions]=await Promise.all([get("/employees"),get("/positions")]);}
-const monthQuery=()=>"?month="+encodeURIComponent(month);
-const card=(label,value,detail)=>`<div class="card"><small>${esc(label)}</small><div class="metric">${esc(value)}</div><small>${esc(detail)}</small></div>`;
-function requestTable(rs,market=false){return rs.length?table(["Munkatárs","Típus","Időszak","Megjegyzés","Állapot","Művelet"],rs.map(r=>`<tr><td>${esc(r.employee)}</td><td>${esc(labels[r.kind]||r.kind)}</td><td>${esc(r.day)}${r.end_day!==r.day?" – "+esc(r.end_day):""}</td><td style="max-width:230px;white-space:normal">${esc(r.note)}</td><td>${status(r.status)}</td><td><div class="actions">${r.status==="pending"?(market&&r.employee_id!==session.employee_id?button("Átvétel","claim:"+r.id,"primary"):"")+(isAdmin()&&!market&&!["offer","swap"].includes(r.kind)?button("Jóváhagyás","decide:"+r.id+":approved","secondary"):"")+(isAdmin()?button("Elutasítás","decide:"+r.id+":rejected","danger"):"")+(r.employee_id===session.employee_id?button("Visszavonás","decide:"+r.id+":cancelled"):""):"—"}</div></td></tr>`).join("")):empty();}
-const views={
- async overview(){const [s,e,r,n]=await Promise.all([get("/schedule"+monthQuery()),get("/employees"),get("/requests"),get("/notifications")]);const pending=r.filter(x=>x.status==="pending"&&x.kind!=="offer");return `<div class="notice">Önálló tesztalkalmazás, kitalált munkatársakkal és szabályokkal. Nem használható éles műszaktervezésre.</div><div class="cards">${card("Aktív munkatársak",e.filter(x=>x.active).length,"a tesztadatbázisban")}${card("Havi műszakok",s.assignments.length,s.month.published?"Publikálva":"Még tervezet")}${card("Tervezett órák",s.hours,"kijelzett beosztás")}${card("Nyitott kérelmek",pending.length,"elbírálásra vár")}</div><div class="split">${panel("Következő műszakok",s.assignments.length?table(["Nap","Munkatárs","Pozíció","Műszak"],s.assignments.slice(0,8).map(a=>`<tr><td>${esc(a.day)}</td><td>${esc(a.employee)}</td><td>${esc(a.position)}</td><td>${pill(a.shift)}</td></tr>`).join("")):empty(),button("Teljes beosztás","nav:schedule","secondary"))}${panel("Értesítések",n.slice(0,5).map(x=>`<div class="item"><p>${esc(x.text)}</p><small class="muted">${esc(x.created.slice(0,10))}</small></div>`).join("")||empty(),button("Összes","nav:notifications"))}</div>${panel("Függő kérelmek",requestTable(pending.slice(0,5)),button("Kérelmek","nav:requests"))}`;},
- async schedule(){await staffData();const s=await get("/schedule"+monthQuery());const days=Array.from({length:s.days},(_,i)=>i+1),map=new Map(s.assignments.map(a=>[a.employee_id+":"+Number(a.day.slice(-2)),a]));const weekend=d=>[0,6].includes(new Date(month+"-"+String(d).padStart(2,"0")+"T12:00:00").getDay());const edit=isAdmin()&&!s.month.published;
- const body=emps.filter(e=>e.active||s.assignments.some(a=>a.employee_id===e.id)).map(e=>`<tr><td><b>${esc(e.name)}</b><br><span class="small muted">${esc(e.job)}</span></td>${days.map(d=>{const a=map.get(e.id+":"+d);return `<td class="${weekend(d)?"weekend":""}">${a?`<button class="shift ${a.shift==="É"?"night":a.shift==="R"?"rest":""}" title="${esc(a.position)}" ${edit?'data-action="remove:'+a.id+'"':"disabled"}>${esc(a.shift)}</button>`:edit?`<button class="empty" aria-label="Műszak hozzáadása" data-action="assign:${e.id}:${d}">+</button>`:"·"}</td>`;}).join("")}</tr>`).join("");
- return panel("Havi munkarend "+month,`<div class="actions">${pill(s.month.published?"Publikálva":"Tervezet",s.month.published?"good":"wait")}<span class="muted">${s.assignments.length} műszak · ${s.hours} óra</span></div><div class="schedule table-wrap" style="margin-top:16px"><table><thead><tr><th>Munkatárs</th>${days.map(d=>`<th class="${weekend(d)?"weekend":""}">${d}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div><p class="legend"><span><b>N</b> Nappal – 12 óra</span><span><b>É</b> Éjszaka – 12 óra</span><span><b>R</b> Rövid – 8 óra</span><span>+ új műszak (tervezet)</span></p>`,isAdmin()?button(s.month.published?"Tervezet visszaállítása":"Publikálás","publish:"+Number(!s.month.published),"primary")+button("Határidő","deadline:"+ (s.month.deadline||""))+(edit?button("+ Műszak","assign:0:1","secondary")+button("Tesztgenerálás","generate","secondary"):""):"");},
- async staff(){await staffData();return panel("Munkatársak",table(["Név","Munkakör","Havi keret","Kompetenciák","Státusz",""],emps.map(e=>`<tr><td><b>${esc(e.name)}</b></td><td>${esc(e.job)}</td><td>${e.monthly_hours} óra</td><td>${esc(e.positions.map(p=>positions.find(x=>x.id===p)?.name||p).join(", "))}</td><td>${pill(e.active?"Aktív":"Inaktív",e.active?"good":"")}</td><td>${isAdmin()?button("Szerkesztés","employee:"+e.id):""}</td></tr>`).join("")),isAdmin()?button("+ Munkatárs","employee:0","primary"):"")+panel("Pozíciókatalógus",table(["Pozíció","Műszakonkénti kapacitás"],positions.map(p=>`<tr><td>${esc(p.name)}</td><td>${p.capacity}</td></tr>`).join("")),isAdmin()?button("+ Pozíció","position","secondary"):"");},
- async requests(){return panel("Kérelmek",requestTable((await get("/requests")).filter(r=>!["idea","offer"].includes(r.kind))),button("+ Új kérelem","request:absence","primary"));},
- async market(){return panel("Műszakfelajánlások",'<div class="notice">Átvétel csak tervezetben, megfelelő kompetencia és ütközésmentes tesztbeosztás esetén. Publikált műszaknál adminisztrátori egyeztetés szükséges.</div>'+requestTable(await get("/requests?kind=offer"),true),button("+ Felajánlás","request:offer","primary"));},
- async preferences(){const p=await get("/preferences/"+month);return panel("Havi túlórapreferencia",`<p>${pill(p.overtime?"Túlórát vállal":"Nem vállal túlórát",p.overtime?"good":"")} · Max. ${p.max_hours} óra</p><p class="muted">A beállítás tesztadat, nem automatikus túlóra-engedély.</p>`,button("Módosítás","preference","primary"));},
- async documents(){const ds=await get("/documents");return panel("Eljárásrendek és tájékoztatók",ds.map(d=>`<article class="item"><div class="item-head"><h3>${esc(d.title)} · v${d.version}</h3>${d.acknowledged?pill("Tudomásul véve","good"):button("Tudomásul veszem","ack:"+d.id,"secondary")}</div><p>${esc(d.body)}</p><small class="muted">${esc(d.created.slice(0,10))}</small></article>`).join("")||empty(),isAdmin()?button("+ Új dokumentum","document","primary"):"");},
- async devices(){const ds=await get("/devices");return panel("Eszközállapotok",table(["Eszköz","Állapot","Megjegyzés","Frissítve",""],ds.map(d=>`<tr><td>${esc(d.name)}</td><td>${pill(d.working?"Működik":"Nem működik",d.working?"good":"bad")}</td><td>${esc(d.note)}</td><td>${esc(d.changed.slice(0,10))}</td><td>${isAdmin()?button("Módosítás","device:"+d.id):""}</td></tr>`).join("")));},
- async evaluations(){const rs=await get("/evaluations");return panel("Értékelések",rs.length?table(["Munkatárs","Hónap","Pont","Megjegyzés"],rs.map(r=>`<tr><td>${esc(r.employee)}</td><td>${esc(r.month)}</td><td>${r.score}/5</td><td>${esc(r.note)}</td></tr>`).join("")):empty(),button("+ Értékelés","evaluation","primary"));},
- async ideas(){return panel("Ötletek és javaslatok",requestTable(await get("/requests?kind=idea")),button("+ Új ötlet","request:idea","primary"));},
- async notifications(){const rs=await get("/notifications");return panel("Értesítések",rs.map(r=>`<div class="item"><div class="item-head"><h3>${esc(r.text)}</h3>${pill(r.read?"Olvasott":"Új",r.read?"":"good")}</div><small class="muted">${esc(r.created)}</small></div>`).join("")||empty(),button("Mind olvasott","read","secondary"));},
- async audit(){const rs=await get("/audit");return panel("Utolsó 100 művelet",rs.length?table(["Időpont","Felhasználó","Művelet","Azonosító"],rs.map(r=>`<tr><td>${esc(r.created)}</td><td>${esc(r.username)}</td><td>${esc(r.action)}</td><td>${esc(r.detail)}</td></tr>`).join("")):empty());}
+import { get, post, setCsrf, onUnauthorized } from "./api.js";
+import { $, h, str, toast, skeleton, closeModal, currentMonth, addMonths, fmtMonth, fmtDateLong, todayStr } from "./ui.js";
+import { createViews } from "./views.js";
+
+const state = { session: null, month: currentMonth(), staff: null, summary: null, page: null };
+const ctx = {
+  state,
+  isAdmin: () => state.session?.role === "admin",
+  refresh: () => render({ keepScroll: true }),
+  async loadStaff() {
+    if (!state.staff) {
+      const [employees, positions] = await Promise.all([get("/employees"), get("/positions")]);
+      state.staff = { employees, positions };
+    }
+    return state.staff;
+  },
+  invalidateStaff: () => { state.staff = null; },
 };
-const data=f=>Object.fromEntries(f);
-async function action(raw){
- const [a,b,c]=raw.split(":");
- if(a==="nav"){page=b;return render();}
- if(a==="generate"){await staffData();modal("Tesztgenerátor",'<p class="notice">Egyszerű, kompetencia- és terhelésalapú kapacitáskitöltés. Nem éles optimalizáló.</p>'+select("Pozíció","position_id",positions.map(p=>[p.id,p.name]))+select("Műszak","shift",[[ "N","Nappal"],["É","Éjszaka"],["R","Rövid"]])+input("Első nap","first_day","number",1,"min=1 max=31 required")+input("Utolsó nap","last_day","number",7,"min=1 max=31 required")+input("Céllétszám naponta","per_day","number",1,"min=1 max=10 required"),async f=>{const payload={month,position_id:+f.get("position_id"),shift:f.get("shift"),first_day:+f.get("first_day"),last_day:+f.get("last_day"),per_day:+f.get("per_day"),preview:true};const r=await api("/schedule/generate","POST",payload);if(!confirm("Előnézet: "+r.created+" új műszak, "+r.gaps.length+" hiányos nap. Mentés?"))throw Error("A generálás nem került mentésre.");await api("/schedule/generate","POST",{...payload,preview:false});});return;}
- if(a==="assign"){await staffData();modal("Műszak hozzáadása",input("Nap","day","date",month+"-"+String(c).padStart(2,"0"),"required")+select("Munkatárs","employee_id",emps.filter(e=>e.active).map(e=>[e.id,e.name]),b)+select("Pozíció","position_id",positions.map(p=>[p.id,p.name]))+select("Műszak","shift",[["N","Nappal"],["É","Éjszaka"],["R","Rövid"]])+textarea("Megjegyzés","note"),f=>api("/assignments","POST",{...data(f),employee_id:+f.get("employee_id"),position_id:+f.get("position_id")}));return;}
- if(a==="remove"){if(confirm("Törlöd ezt a tesztműszakot?"))await api("/assignments/"+b,"DELETE");}
- else if(a==="publish"){if(confirm(b==="1"?"Publikálod a tesztbeosztást?":"Visszaállítod tervezetre?")){const s=await get("/schedule"+monthQuery());await api("/months/"+month,"PUT",{published:b==="1",deadline:s.month.deadline});}}
- else if(a==="deadline"){const s=await get("/schedule"+monthQuery());modal("Kérelmi határidő",input("Határidő","deadline","date",b),f=>api("/months/"+month,"PUT",{published:!!s.month.published,deadline:f.get("deadline")||null}));return;}
- else if(a==="employee"){await staffData();const e=emps.find(x=>x.id===+b)||{name:"",job:"",monthly_hours:168,active:1,positions:[]};modal("Munkatárs",input("Név","name","text",e.name,"required maxlength=100")+input("Munkakör","job","text",e.job,"required maxlength=80")+input("Havi órakeret","monthly_hours","number",e.monthly_hours,"min=1 max=300 required")+select("Állapot","active",[[1,"Aktív"],[0,"Inaktív"]],e.active)+'<label>Kompetenciák</label><div class="checklist">'+positions.map(p=>`<label><input type="checkbox" name="positions" value="${p.id}" ${e.positions.includes(p.id)?"checked":""}>${esc(p.name)}</label>`).join("")+'</div>',f=>api("/employees"+(+b?"/"+b:""),+b?"PUT":"POST",{name:f.get("name"),job:f.get("job"),monthly_hours:+f.get("monthly_hours"),active:f.get("active")==="1",positions:f.getAll("positions").map(Number)}));return;}
- else if(a==="position"){modal("Új pozíció",input("Név","name","text","","required")+input("Kapacitás","capacity","number",1,"min=1 max=30 required"),f=>api("/positions","POST",{name:f.get("name"),capacity:+f.get("capacity")}));return;}
- else if(a==="request"){const mine=await get("/my-assignments"+monthQuery());modal("Új kérelem",select("Típus","kind",b==="offer"||b==="idea"?[[b,labels[b]]]:Object.entries(labels).filter(([k])=>!["offer","idea"].includes(k)),b)+input("Kezdőnap","day","date",month+"-01","required")+input("Befejező nap (opcionális)","end_day","date","")+select("Saját műszak (csere / felajánlás esetén)","assignment_id",[["","—"],...mine.map(x=>[x.id,x.day+" "+x.shift+" "+x.position])])+textarea("Megjegyzés","note"),f=>api("/requests","POST",{...data(f),end_day:f.get("end_day")||null,assignment_id:+f.get("assignment_id")||null}));const sel=$('#modal-form [name="assignment_id"]');sel.onchange=()=>{const x=mine.find(m=>m.id===+sel.value);if(x){$('#modal-form [name="day"]').value=x.day;$('#modal-form [name="end_day"]').value="";}};return;}
- else if(a==="decide"){await api("/requests/"+b,"PUT",{status:c});}
- else if(a==="claim"){if(confirm("Átveszed ezt a tesztműszakot?"))await api("/offers/"+b+"/claim","POST");}
- else if(a==="preference"){const p=await get("/preferences/"+month);modal("Túlórapreferencia",select("Túlóra vállalása","overtime",[[1,"Igen"],[0,"Nem"]],p.overtime)+input("Maximális óraszám","max_hours","number",p.max_hours,"min=0 max=60 required"),f=>api("/preferences/"+month,"PUT",{overtime:f.get("overtime")==="1",max_hours:+f.get("max_hours")}));return;}
- else if(a==="document"){modal("Dokumentum publikálása",input("Cím","title","text","","required maxlength=120")+textarea("Tartalom","body"),f=>api("/documents","POST",data(f)));return;}
- else if(a==="ack")await api("/documents/"+b+"/ack","POST");
- else if(a==="device"){const d=(await get("/devices")).find(x=>x.id===+b);modal("Eszközállapot",select("Állapot","working",[[1,"Működik"],[0,"Nem működik"]],d.working)+textarea("Megjegyzés","note",d.note),f=>api("/devices/"+b,"PUT",{working:f.get("working")==="1",note:f.get("note")}));return;}
- else if(a==="evaluation"){await staffData();modal("Értékelés",select("Munkatárs","employee_id",emps.filter(e=>isAdmin()||e.id===session.employee_id).map(e=>[e.id,e.name]))+input("Hónap","month","month",month,"required")+input("Pontszám (1–5)","score","number",3,"min=1 max=5 required")+textarea("Megjegyzés","note"),f=>api("/evaluations","POST",{...data(f),employee_id:+f.get("employee_id"),score:+f.get("score")}));return;}
- else if(a==="read")await api("/notifications/read","POST");
- else return;
- toast("Művelet feldolgozva.");await render();
+const { routes, actions, pages } = createViews(ctx);
+const DEFAULT_PAGE = "attekintes";
+
+/* ---------- Routing: #/oldal?honap=2026-12 ---------- */
+function parseHash() {
+  const [path, query = ""] = location.hash.replace(/^#\/?/, "").split("?");
+  let page = DEFAULT_PAGE;
+  try { page = decodeURIComponent(path || DEFAULT_PAGE); } catch { page = path; }
+  return { page, params: new URLSearchParams(query) };
 }
-document.addEventListener("click",async e=>{const n=e.target.closest("[data-nav]");if(n){page=n.dataset.nav;$("#toast").hidden=true;await render();return;}const b=e.target.closest("[data-action]");if(!b)return;try{b.disabled=true;await action(b.dataset.action);}catch(err){toast(err.message,true);}finally{b.disabled=false;}});
-get("/session").then(boot).catch(showLogin);
+function hashFor(page, month = state.month) {
+  return `#/${page}` + (routes[page]?.monthly && month !== currentMonth() ? `?honap=${month}` : "");
+}
+function navigate(page) {
+  const target = hashFor(page);
+  if (location.hash === target) render(); else location.hash = target;
+}
+function setMonth(month) {
+  state.month = month;
+  const target = hashFor(state.page || DEFAULT_PAGE, month);
+  if (location.hash !== target) history.replaceState(null, "", target);
+  render({ keepScroll: true });
+}
+
+/* ---------- Shell ---------- */
+function renderNav(active) {
+  const sections = new Map();
+  for (const [key, r] of Object.entries(routes)) {
+    if (r.admin && !ctx.isAdmin()) continue;
+    if (!sections.has(r.section)) sections.set(r.section, []);
+    sections.get(r.section).push([key, r]);
+  }
+  $("#nav").innerHTML = str([...sections].map(([name, items]) => h`<div class="nav-section"><span class="nav-title">${name}</span>
+    ${items.map(([key, r]) => h`<a href="#/${key}" class="${key === active ? "active" : ""}" ${key === active ? h`aria-current="page"` : ""}>
+      <span class="ico" aria-hidden="true">${r.ico}</span><span class="label">${r.title}</span>${r.soon ? h`<span class="soon">hamarosan</span>` : h`<span class="badge ${r.badgeTone || ""}" data-badge="${key}" hidden></span>`}</a>`)}</div>`));
+}
+async function updateBadges() {
+  try {
+    const s = await get("/summary?month=" + encodeURIComponent(state.month));
+    state.summary = s;
+    for (const [key, r] of Object.entries(routes)) {
+      const el = $(`[data-badge="${key}"]`);
+      if (!el) continue;
+      const n = r.badge ? r.badge(s) || 0 : 0;
+      el.hidden = !n; el.textContent = n > 99 ? "99+" : n;
+    }
+  } catch { /* badges are best-effort */ }
+}
+
+let epoch = 0, lastPage = null;
+async function render({ keepScroll = false } = {}) {
+  if (!state.session) return;
+  const { page, params } = parseHash();
+  const m = params.get("honap");
+  const route = routes[page];
+  if (route?.monthly) state.month = m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) ? m : currentMonth();
+  const blocked = route?.admin && !ctx.isAdmin();
+  const meta = !route ? { title: "Az oldal nem található", subtitle: "404-es hiba" } : blocked ? { title: "Hozzáférés megtagadva", subtitle: "403-as hiba" } : route;
+  const changedPage = page !== lastPage;
+  state.page = page; lastPage = page;
+
+  renderNav(page);
+  document.body.classList.remove("nav-open");
+  $("#page-title").textContent = meta.title;
+  $("#page-subtitle").textContent = meta.subtitle || "";
+  document.title = `${meta.title} · Beosztáskezelő`;
+  $("#month-picker").hidden = !route?.monthly || blocked;
+  $("#month-label").textContent = fmtMonth(state.month);
+  $("#month-today").hidden = state.month === currentMonth();
+
+  const content = $("#content"), id = ++epoch, y = window.scrollY;
+  if (!keepScroll || changedPage) content.innerHTML = str(skeleton());
+  try {
+    const out = !route ? pages.notFound() : blocked ? pages.forbidden() : await route.view(params);
+    if (id !== epoch) return;
+    content.innerHTML = str(out?.html ?? out);
+    out?.mount?.(content);
+    if (keepScroll && !changedPage) window.scrollTo(0, y);
+  } catch (err) {
+    if (id !== epoch || err.status === 401) return;
+    console.error(err);
+    content.innerHTML = str(pages.error(err));
+  }
+  if (changedPage) { window.scrollTo(0, 0); $("#page-title").focus({ preventScroll: true }); }
+  updateBadges();
+}
+
+/* ---------- Session ---------- */
+function loginMessage(text, tone = "error") {
+  const box = $("#login-error");
+  box.textContent = text; box.hidden = !text; box.className = `login-msg ${tone}`;
+}
+function showLogin(message = "", tone = "error") {
+  state.session = null; state.staff = null; setCsrf(null);
+  closeModal();
+  $("#app").hidden = true; $("#login").hidden = false;
+  loginMessage(message, tone);
+  $("#login-form [name=username]").focus();
+}
+function boot(session) {
+  state.session = session; setCsrf(session.csrf);
+  $("#login").hidden = true; $("#app").hidden = false;
+  const name = session.name || session.username;
+  $("#identity").innerHTML = str(h`<span class="avatar" aria-hidden="true">${name.split(" ").map((x) => x[0]).join("").slice(0, 2)}</span><span><b>${name}</b><small>${ctx.isAdmin() ? "Adminisztrátor" : "Dolgozó"} · ${session.username}</small></span>`);
+  $("#today").textContent = fmtDateLong(todayStr());
+  lastPage = null;
+  render();
+}
+onUnauthorized(() => { if (state.session) showLogin("A munkameneted lejárt, kérlek jelentkezz be újra. Utána ugyanide térsz vissza.", "info"); });
+
+$("#login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target, btn = form.querySelector("button[type=submit]");
+  btn.disabled = true; btn.classList.add("loading"); loginMessage("");
+  try {
+    const session = await post("/login", Object.fromEntries(new FormData(form)));
+    form.reset(); boot(session);
+  } catch (err) {
+    loginMessage(err.status === 401 ? "Hibás felhasználónév vagy jelszó." : err.message);
+    form.querySelector("[name=password]").select();
+  } finally { btn.disabled = false; btn.classList.remove("loading"); }
+});
+$("#toggle-password").addEventListener("click", (e) => {
+  const pw = $("#login-form [name=password]"), show = pw.type === "password";
+  pw.type = show ? "text" : "password";
+  e.currentTarget.setAttribute("aria-pressed", String(show));
+  e.currentTarget.textContent = show ? "Elrejt" : "Mutat";
+});
+$("#logout").addEventListener("click", async () => {
+  try { await post("/logout"); } catch { /* the session may already be gone */ }
+  history.replaceState(null, "", location.pathname);
+  showLogin("Sikeresen kijelentkeztél. Viszlát! 👋", "info");
+});
+
+/* ---------- Global events ---------- */
+window.addEventListener("hashchange", () => render());
+$("#month-prev").onclick = () => setMonth(addMonths(state.month, -1));
+$("#month-next").onclick = () => setMonth(addMonths(state.month, 1));
+$("#month-today").onclick = () => setMonth(currentMonth());
+$("#menu-toggle").onclick = () => document.body.classList.toggle("nav-open");
+$("#nav-backdrop").onclick = () => document.body.classList.remove("nav-open");
+
+document.addEventListener("click", async (e) => {
+  const nav = e.target.closest("[data-nav]");
+  if (nav) { navigate(nav.dataset.nav); return; }
+  const el = e.target.closest("[data-action]");
+  if (!el || el.disabled) return;
+  const name = el.dataset.action;
+  if (name === "close-modal") { closeModal(); return; }
+  if (name === "go") { closeModal(); navigate(el.dataset.page); return; }
+  if (name === "back") { history.length > 1 ? history.back() : navigate(DEFAULT_PAGE); return; }
+  if (name === "retry") { render(); return; }
+  const fn = actions[name];
+  if (!fn) return;
+  el.disabled = true;
+  try { await fn({ ...el.dataset }, el); }
+  catch (err) { if (err.status !== 401) toast(err.message, "error"); }
+  finally { el.disabled = false; }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") document.body.classList.remove("nav-open");
+  if (e.altKey && !e.ctrlKey && !e.metaKey && routes[state.page]?.monthly && state.session && !document.querySelector("dialog[open]")) {
+    if (e.key === "ArrowLeft") { e.preventDefault(); setMonth(addMonths(state.month, -1)); }
+    if (e.key === "ArrowRight") { e.preventDefault(); setMonth(addMonths(state.month, 1)); }
+  }
+});
+window.addEventListener("offline", () => { $("#offline").hidden = false; });
+window.addEventListener("online", () => { $("#offline").hidden = true; toast("Újra van kapcsolat.", "info"); if (state.session) render({ keepScroll: true }); });
+window.addEventListener("unhandledrejection", (e) => { console.error(e.reason); toast(e.reason?.message || "Váratlan hiba történt.", "error"); });
+window.addEventListener("error", (e) => { console.error(e.error || e.message); toast("Váratlan hiba történt a felületen. Ha ismétlődik, frissítsd az oldalt.", "error"); });
+
+/* ---------- Start ---------- */
+if (!navigator.onLine) $("#offline").hidden = false;
+get("/session").then(boot).catch((err) => showLogin(err.status === 0 ? err.message : ""));

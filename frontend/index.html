@@ -1,5 +1,72 @@
 <!doctype html>
-<html lang="hu"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Beosztáskezelő • Tesztkörnyezet</title><link rel="stylesheet" href="/assets/style.css"><script defer src="/assets/app.js"></script></head>
-<body><main id="login" class="login"><div class="login-card"><div class="logo">B</div><h1>Beosztáskezelő</h1><p>Fejlesztői tesztkörnyezet · kizárólag demóadatok.</p><form id="login-form"><label>Felhasználónév<input name="username" autocomplete="username" required placeholder="admin vagy dolgozo"></label><label>Jelszó<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">Bejelentkezés</button></form><p class="muted small">Helyi tesztfiókok: admin / dolgozo. A tesztjelszó a README-ben található.</p><p id="login-error" class="error" role="alert"></p></div></main>
-<div id="app" class="shell" hidden><aside><div class="brand"><div class="logo">B</div><div><b>Beosztáskezelő</b><small>Tesztkörnyezet</small></div></div><nav id="nav"></nav><div class="side-bottom"><span id="identity"></span><button id="logout" class="ghost">Kijelentkezés</button></div></aside><div class="workspace"><header><div><h1 id="page-title">Áttekintés</h1><p id="today" class="muted"></p></div><label class="month-label">Időszak<input type="month" id="month"></label></header><div id="toast" role="status" hidden></div><section id="content"></section></div></div>
-<dialog id="modal"><div class="modal-head"><h2 id="modal-title"></h2><button id="close" class="ghost" aria-label="Bezárás">✕</button></div><form id="modal-form"></form></dialog></body></html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#0f2c37">
+  <title>Beosztáskezelő · Tesztkörnyezet</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2326a69a'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Arial' font-weight='700' fill='white' text-anchor='middle'%3EB%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/assets/style.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Ugrás a tartalomra</a>
+  <div id="offline" class="offline-banner" role="alert" hidden>📡 Nincs hálózati kapcsolat – a módosítások nem menthetők, amíg vissza nem tér.</div>
+
+  <!-- Login -->
+  <main id="login" class="login" hidden>
+    <div class="login-card">
+      <div class="login-brand"><div class="logo">B</div><div><b>Beosztáskezelő</b><small>Fejlesztői tesztkörnyezet</small></div></div>
+      <h1>Üdv újra! 👋</h1>
+      <p class="muted">Jelentkezz be a beosztásod, kérelmeid és értesítéseid megtekintéséhez.</p>
+      <p id="login-error" class="login-msg" role="alert" hidden></p>
+      <form id="login-form">
+        <label class="field"><span class="field-label">Felhasználónév</span><input name="username" autocomplete="username" required placeholder="pl. admin vagy dolgozo" autocapitalize="none" spellcheck="false"></label>
+        <label class="field"><span class="field-label">Jelszó</span>
+          <span class="password-wrap"><input name="password" type="password" autocomplete="current-password" required><button type="button" id="toggle-password" class="btn link sm" aria-pressed="false" aria-label="Jelszó megjelenítése">Mutat</button></span></label>
+        <button type="submit" class="btn primary block"><span>Bejelentkezés</span></button>
+      </form>
+      <div class="login-help"><b>Tesztfiókok</b><span><code>admin</code> – adminisztrátor</span><span><code>dolgozo</code>, <code>dolgozo001</code>–<code>dolgozo100</code> – dolgozó</span><small class="muted">A tesztjelszó a README-ben található. Csak kitalált adatok!</small></div>
+    </div>
+  </main>
+
+  <!-- App shell -->
+  <div id="app" class="shell" hidden>
+    <aside class="sidebar" aria-label="Főmenü">
+      <div class="brand"><div class="logo">B</div><div><b>Beosztáskezelő</b><small>Tesztkörnyezet</small></div></div>
+      <nav id="nav"></nav>
+      <div class="side-bottom"><div id="identity" class="identity"></div><button id="logout" class="btn ghost-dark block" type="button">↪ Kijelentkezés</button></div>
+    </aside>
+    <div id="nav-backdrop" class="nav-backdrop"></div>
+    <div class="workspace">
+      <header class="topbar">
+        <button id="menu-toggle" class="btn ghost icon-only menu-toggle" type="button" aria-label="Menü">☰</button>
+        <div class="titles"><h1 id="page-title" tabindex="-1">Áttekintés</h1><p class="muted"><span id="page-subtitle"></span> <span class="sep">·</span> <span id="today"></span></p></div>
+        <div id="month-picker" class="month-picker" role="group" aria-label="Időszak választása" hidden>
+          <button id="month-prev" class="btn ghost icon-only" type="button" aria-label="Előző hónap" title="Előző hónap (Alt + ←)">‹</button>
+          <span id="month-label" class="month-label" aria-live="polite"></span>
+          <button id="month-next" class="btn ghost icon-only" type="button" aria-label="Következő hónap" title="Következő hónap (Alt + →)">›</button>
+          <button id="month-today" class="btn secondary sm" type="button">Ma</button>
+        </div>
+      </header>
+      <section id="content" aria-live="polite"></section>
+      <footer class="footer muted small">Önálló tesztalkalmazás kitalált adatokkal – nem használható éles műszaktervezésre.</footer>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <dialog id="modal" aria-labelledby="modal-title">
+    <div class="modal-head"><div><h2 id="modal-title"></h2><p id="modal-subtitle" class="muted small"></p></div><button class="btn ghost icon-only" type="button" data-action="close-modal" aria-label="Bezárás">✕</button></div>
+    <form id="modal-form"></form>
+  </dialog>
+  <dialog id="confirm" class="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text" class="muted"></p>
+      <div class="dialog-actions"><button class="btn ghost" value="cancel">Mégse</button><button id="confirm-ok" class="btn primary" value="ok">OK</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -20,6 +20,15 @@ Linux/macOS: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 A SQLite adatbázis automatikusan készül: `data/demo.sqlite3`. Első indításkor két **helyi, szintetikus tesztfiók** jön létre: `admin` és `dolgozo`; tesztjelszó mindkettőhöz: `Helyi-demo-2026!`. Saját tesztjelszó megadható a DEMO_PASSWORD környezeti változóval az adatbázis első létrehozása előtt. A BEOSZTAS_DB változóval másik fájl választható. A két fiók az eredeti alkalmazástól független, csak a helyi demonstrációhoz használható.
 
+### Fiktív tesztadatok (100 munkatárs)
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.seed_fake            # hozzáadja a meglévő adatbázishoz
+.\.venv\Scripts\python.exe -m scripts.seed_fake --reset    # törli az adatbázist és újratölti
+```
+
+Véletlenszerűen generált, kitalált nevek és adatok: munkatársak, kompetenciák, előző havi (publikált) és aktuális havi (tervezet) beosztás, kérelmek, felajánlások, preferenciák, értékelések, értesítések, eszközök, dokumentumok. A beosztás az alkalmazás saját szabályellenőrzésén megy át. Belépési fiókok: `dolgozo001` … `dolgozo100`, ugyanazzal a tesztjelszóval. Opciók: `--count`, `--seed`, `--no-accounts`.
+
 ## Funkciók
 
 - Havi rácsos beosztás; napi, éjszakai, rövid műszak; hozzáadás, törlés, publikálás, zárolás, határidő.
@@ -46,7 +55,13 @@ Kizárólag helyi, nem éles környezetben, 127.0.0.1 címen futtasd. Ismert dem
 ## Architektúra
 
 - `backend/app.py`: FastAPI REST, SQLite sémák, validáció, munkamenetek és üzleti logika
-- `frontend/`: HTML, CSS, JavaScript, valódi API-hívásokkal
+- `frontend/`: build nélküli ES modulok, valódi API-hívásokkal
+  - `app.js` – munkamenet, hash-alapú útvonalak (`#/beosztas?honap=2026-12`), menü és számjelvények
+  - `views.js` – oldalak, műveletek, 404/403/hiba- és „fejlesztés alatt” képernyők
+  - `ui.js` – biztonságos (escape-elő) sablonozás, formázás, értesítések, dialógusok
+  - `api.js` – API-kliens, CSRF, magyar hibaüzenetek, lejárt munkamenet kezelése
+  - `error.html` – szerveroldali hibaoldal (pl. ismeretlen cím → 404)
+- Hibakezelés: az API minden hibát magyar `detail` üzenettel ad vissza; a 422-es válasz mezőnkénti `errors` listát is tartalmaz, az 500-as válasz naplózott hibaazonosítót.
 - `tests/`: ideiglenes SQLite adatbázison futó API integrációs tesztek
 - `data/`: helyben létrejövő, Gitből kizárt adatbázis
 
