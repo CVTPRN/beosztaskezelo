@@ -41,6 +41,8 @@ def summary(month: str, u: Auth, db: DB):
         "open_offers": count(select(func.count()).select_from(WorkRequest).where(WorkRequest.kind == "offer", WorkRequest.status == "pending",
                                                                                  WorkRequest.employee_id != (eid or 0))),
         "my_pending": count(select(func.count()).select_from(WorkRequest).where(WorkRequest.employee_id == eid, WorkRequest.status.in_(("pending", "awaiting_approval")))) if eid else 0,
+        "swap_invites": count(select(func.count()).select_from(WorkRequest).where(WorkRequest.kind == "swap", WorkRequest.status == "pending",
+                                                                                  WorkRequest.target_employee == eid)) if eid else 0,
         "broken_devices": count(select(func.count()).select_from(Device).where(Device.working.is_(False))),
         "upcoming_deadline": None,
     }

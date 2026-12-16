@@ -28,6 +28,9 @@ RULES_SCHEMA: dict[str, dict] = {
     "carryover_over_allowance_hours": {"label": "Túlórának nem minősülő többlet (a 12 órás műszakok kerekítése miatt)", "category": "config", "type": "int", "min": 0, "max": 24, "default": 6, "unit": "óra",
                                        "hint": "A keretet legfeljebb ennyivel meghaladó tervezett óra nem túlóra, hanem a következő hónapra továbbvitt egyenleg."},
     "carryover_max_hours": {"label": "Továbbvihető egyenleg felső határa (±)", "category": "config", "type": "int", "min": 0, "max": 200, "default": 24, "unit": "óra"},
+    "wish_hours_multiplier": {"label": "Beosztásigény: a megjelölendő műszakórák szorzója", "category": "config", "type": "float", "min": 1.0, "max": 3.0,
+                              "step": 0.05, "default": 1.5, "unit": "×",
+                              "hint": "A dolgozónak legalább a havi munkaidőkerete ennyiszeresének megfelelő műszakot kell megjelölnie, mielőtt véglegesítheti az igényeit."},
 }
 
 WEIGHTS_SCHEMA: dict[str, dict] = {
@@ -36,9 +39,8 @@ WEIGHTS_SCHEMA: dict[str, dict] = {
     "overtime": {"label": "Túlóra (óránként)", "priority": 3, "default": 90},
     "wish_off_violated": {"label": "Szabadnap-igény megsértése", "priority": 4, "default": 220},
     "wish_leave_violated": {"label": "Jóvá nem hagyott szabadságigény megsértése", "priority": 4, "default": 400},
-    "wish_shift_fulfilled": {"label": "Kért műszak teljesítése (jutalom)", "priority": 4, "default": 120},
-    "wish_shift_other": {"label": "Kért műszak helyett másik műszak (büntetés)", "priority": 4, "default": 40},
-    "preferred_position": {"label": "Preferált munkahely teljesítése (jutalom)", "priority": 4, "default": 15},
+    "wish_shift_fulfilled": {"label": "Megjelölt műszakra beosztás (jutalom)", "priority": 4, "default": 120},
+    "wish_shift_other": {"label": "Nem megjelölt műszakra beosztás (büntetés)", "priority": 4, "default": 40},
     "long_block": {"label": "Preferáltnál hosszabb munkablokk (naponként)", "priority": 5, "default": 70},
     "night_fairness": {"label": "Éjszakai műszakok egyenlőtlensége", "priority": 5, "default": 40},
     "weekend_fairness": {"label": "Hétvégi műszakok egyenlőtlensége", "priority": 5, "default": 40},
@@ -76,6 +78,13 @@ def validate(kind: str, data: dict) -> dict:
         if spec.get("type") == "bool":
             if not isinstance(value, bool):
                 raise ValueError(f"{spec['label']}: igen/nem értéket adj meg.")
+        elif spec.get("type") == "float":
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+                raise ValueError(f"{spec['label']}: számot adj meg.")
+            value = round(float(value), 2)
+            lo, hi = spec.get("min", 0), spec.get("max", 1_000_000)
+            if not lo <= value <= hi:
+                raise ValueError(f"{spec['label']}: {lo:g} és {hi:g} közötti érték adható meg.")
         else:
             if isinstance(value, bool) or not isinstance(value, (int, float)) or int(value) != value:
                 raise ValueError(f"{spec['label']}: egész számot adj meg.")
@@ -94,7 +103,8 @@ def current(db: Session, kind: str) -> tuple[int, dict]:
     if not row:
         return 0, DEFAULTS[kind]()
     data = DEFAULTS[kind]()
-    data.update(row.data or {})
+    # keys removed from the schema in later versions (e.g. preferred_position) are ignored
+    data.update({k: v for k, v in (row.data or {}).items() if k in data})
     return row.version, data
 
 

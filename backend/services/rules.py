@@ -148,6 +148,19 @@ class RuleEngine:
                                      day=new.day.isoformat(), position_id=new.position_id, shift_type_id=new.shift_type_id))
         return out
 
+    def check_swap(self, a: ShiftItem, b: ShiftItem) -> list[Violation]:
+        """Violations of exchanging two existing shifts between their employees (positions and counts stay the same)."""
+        ctx = self.ctx
+        new_a = ctx.make_item(b.employee_id, a.day, a.shift_type_id, a.position_id, id=a.id, station=a.station)
+        new_b = ctx.make_item(a.employee_id, b.day, b.shift_type_id, b.position_id, id=b.id, station=b.station)
+        exclude = {a.id, b.id}
+        out = self.item_violations(new_a) + self.item_violations(new_b)
+        for new in (new_a, new_b):
+            mine = [x for x in ctx.assignments + ctx.neighbours if x.employee_id == new.employee_id and x.id not in exclude]
+            out += self.timeline_violations(new.employee_id, mine + [new], focus=new)
+            out += [v for v in self.hours_violations(new.employee_id, mine + [new]) if v.severity == HARD]
+        return out
+
     # ------------------------------------------------------------------ whole month
     def coverage(self, items: list[ShiftItem] | None = None) -> list[dict]:
         ctx = self.ctx

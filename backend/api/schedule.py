@@ -8,14 +8,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
 from ..errors import RuleViolationError
-from ..models import Assignment, Employee, MonthPlan, ScheduleVersion, ScheduleWish, ShiftType, User, WorkRequest
+from ..models import Assignment, Employee, MonthPlan, ScheduleVersion, ScheduleWish, ShiftType, ShiftWish, User, WorkRequest
 from ..security import DB, Admin, Auth, CurrentUser, Manager, fail
 from ..services import hours as hoursvc
 from ..services import versions as versvc
 from ..services.calendar import month_key
 from ..services.context import PlanningContext, ShiftItem, load_context
 from ..services.rules import HARD, RuleEngine, summarize
-from .common import audit, ensure_draft, get_or_404, month_plan, notify, touch_draft, valid_date, valid_month
+from ..services.ics import Locations
+from .common import audit, cancel_open_requests, ensure_draft, get_or_404, month_plan, notify, touch_draft, valid_date, valid_month
 
 router = APIRouter(tags=["Beosztás"])
 
@@ -27,7 +28,7 @@ def assignment_dict(a: Assignment, ctx: PlanningContext) -> dict:
             "position_id": a.position_id, "position": pos.name if pos else "?", "position_code": pos.code if pos else "?",
             "shift_type_id": a.shift_type_id, "shift": st.code if st else "?", "station": a.station,
             "start_at": a.start_at.isoformat(), "end_at": a.end_at.isoformat(), "hours": a.minutes / 60, "is_night": a.is_night,
-            "locked": a.locked, "source": a.source, "note": a.note}
+            "locked": a.locked, "source": a.source, "note": a.note, "updated_at": (a.updated or a.created).isoformat() if a.created else None}
 
 
 def plan_dict(plan: MonthPlan | None, month: str) -> dict:
@@ -61,8 +62,16 @@ def schedule(month: str, u: Auth, db: DB):
         engine = RuleEngine(ctx)
         out["coverage"] = engine.coverage()
         out["hours_by_employee"] = hoursvc.account_all(ctx)
-        wishes = db.scalars(select(ScheduleWish).where(ScheduleWish.month == month)).all()
-        out["wishes"] = [{"employee_id": w.employee_id, "day": w.day.isoformat(), "kind": w.kind, "shift_type_id": w.shift_type_id} for w in wishes]
+        # one entry per employee-day: a day-level wish (off/leave) wins, otherwise the marked shift types
+        merged: dict[tuple[int, str], dict] = {}
+        for sw in db.scalars(select(ShiftWish).where(ShiftWish.month == month).order_by(ShiftWish.shift_type_id)):
+            e = merged.setdefault((sw.employee_id, sw.day.isoformat()), {"employee_id": sw.employee_id, "day": sw.day.isoformat(), "kind": "shift",
+                                                                          "shift_type_id": sw.shift_type_id, "shift_type_ids": []})
+            e["shift_type_ids"].append(sw.shift_type_id)
+        for w in db.scalars(select(ScheduleWish).where(ScheduleWish.month == month, ScheduleWish.kind.in_(("off", "leave")))):
+            merged[(w.employee_id, w.day.isoformat())] = {"employee_id": w.employee_id, "day": w.day.isoformat(), "kind": w.kind,
+                                                          "shift_type_id": None, "shift_type_ids": []}
+        out["wishes"] = list(merged.values())
         out["absences"] = [{"employee_id": eid, "day": d.isoformat(), "kind": k} for eid, ds in ctx.absences.items() for d, k in ds.items()
                            if ctx.first <= d <= ctx.last]
     return out
@@ -76,9 +85,12 @@ def my_assignments(month: str, u: Auth, db: DB):
     plan = month_plan(db, month)
     ctx = load_context(db, month)
     rows = db.scalars(select(Assignment).where(Assignment.month == month, Assignment.employee_id == u.employee_id).order_by(Assignment.day)).all()
-    pending = {r.assignment_id for r in db.scalars(select(WorkRequest).where(WorkRequest.kind.in_(("offer", "swap")),
-                                                                               WorkRequest.status.in_(("pending", "awaiting_approval"))))}
-    return [{**assignment_dict(a, ctx), "published": bool(plan and plan.published), "offered": a.id in pending} for a in rows]
+    pending = set()
+    for r in db.scalars(select(WorkRequest).where(WorkRequest.kind.in_(("offer", "swap")), WorkRequest.status.in_(("pending", "awaiting_approval")))):
+        pending.update(x for x in (r.assignment_id, r.target_assignment_id) if x)
+    loc = Locations(db)
+    return [{**assignment_dict(a, ctx), "published": bool(plan and plan.published), "offered": a.id in pending,
+             "location": loc.text(a.position_id, a.station)} for a in rows]
 
 
 @router.get("/schedule/{month}/issues")
@@ -224,10 +236,7 @@ def delete_assignment(id: int, u: Manager, db: DB):
     touch_draft(db, a.month)
     if a.locked:
         fail(409, "Zárolt műszak nem törölhető. Előbb oldd fel a zárolást.")
-    for r in db.scalars(select(WorkRequest).where(WorkRequest.assignment_id == id, WorkRequest.kind.in_(("offer", "swap")),
-                                                  WorkRequest.status.in_(("pending", "awaiting_approval")))):
-        r.status = "cancelled"
-        notify(db, r.employee_id, f"Kérelem #{r.id}: a műszakot törölték, a kérelem visszavonva.")
+    cancel_open_requests(db, {id}, "a műszakot törölték, a kérelem visszavonva.")
     audit(db, u, "assignment.delete", f"#{id} {a.day}", "assignment", versvc.serialize(a))
     db.delete(a)
     return {"ok": True}
@@ -259,7 +268,7 @@ class ReassignIn(BaseModel):
     note: str = Field(default="", max_length=300)
 
 
-def execute_handover(db, u: CurrentUser, a: Assignment, to_employee: int, reason: str) -> dict:
+def execute_handover(db, u: CurrentUser, a: Assignment, to_employee: int, reason: str, request_id: int | None = None) -> dict:
     """Move one shift to another employee after full validation; new version + audit + balances. Caller owns the transaction."""
     plan = month_plan(db, a.month, create=True)
     if not plan.published:
@@ -268,6 +277,7 @@ def execute_handover(db, u: CurrentUser, a: Assignment, to_employee: int, reason
     item, warnings = _validated_item(ctx, to_employee, a.day, a.shift_type_id, a.position_id, a.station, {a.id}, a.id, a.locked)
     from_employee = a.employee_id
     before = versvc.serialize(a)
+    cancel_open_requests(db, {a.id}, "a műszak gazdát cserélt, a kérelem visszavonva.", keep_request=request_id)
     a.employee_id = to_employee
     a.source = "handover"
     a.note = (reason or a.note)[:300]
@@ -398,7 +408,7 @@ def month_state(month: str, s: MonthState, u: Manager, db: DB):
             if note:
                 fail(409, "Hiányos beosztás csak előzetes, indokolt jóváhagyás után publikálható.")
             plan.approved_at, plan.approved_by = datetime.now().replace(microsecond=0), u.id  # approve + publish in one step
-        plan.published, plan.published_at, plan.published_by, plan.publish_note = True, datetime.now().replace(microsecond=0), u.id, note or plan.approval_note
+        plan.published, plan.published_at, plan.published_by, plan.publish_note = True, datetime.now(), u.id, note or plan.approval_note
         hoursvc.freeze_balances(db, ctx)
         v = versvc.snapshot(db, month, "publish", "Publikált beosztás", u.id, ctx.rules_version)
         audit(db, u, "month.publish", f"{month} v{v.number}", "month", {"override": bool(note)})

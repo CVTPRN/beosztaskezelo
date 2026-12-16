@@ -40,12 +40,12 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    from .api import auth, employees, generation, misc, org, reports, requests, rules_config, schedule, wishes
+    from .api import auth, calendar, employees, generation, misc, org, reports, requests, rules_config, schedule, wishes
 
     app = FastAPI(title="Beosztáskezelő – teszt API", version="0.2.0", lifespan=lifespan,
                   description="Sürgősségi osztály beosztáskezelő tesztalkalmazás (kizárólag fiktív adatokkal).")
     errors.install(app)
-    for module in (auth, org, employees, rules_config, schedule, generation, wishes, requests, reports, misc):
+    for module in (auth, org, employees, rules_config, schedule, calendar, generation, wishes, requests, reports, misc):
         app.include_router(module.router, prefix="/api")
     app.mount("/assets", StaticFiles(directory=ROOT / "frontend"), name="assets")
 

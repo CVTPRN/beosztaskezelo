@@ -10,6 +10,10 @@ import {
   WEEKDAYS, shiftChip, shiftCls, qs, matches, debounce, violationList, VIOLATION_LABELS, SEVERITY, WISH_KINDS, KINDS, downloadLink,
 } from "./common.js";
 
+const wishIds = (w) => (w?.shift_type_ids?.length ? w.shift_type_ids : w?.shift_type_id ? [w.shift_type_id] : []);
+const wishHas = (w, st) => w?.kind === "shift" && wishIds(w).includes(st);
+const wishCodes = (w, staff, key) => wishIds(w).map((id) => staff.st.get(id)?.[key] || "?").join(key === "code" ? "/" : ", ");
+
 export function createSchedule(ctx) {
   const { state } = ctx;
   const me = () => state.session?.employee_id;
@@ -100,7 +104,7 @@ export function createSchedule(ctx) {
     const { staff } = S;
     return h`<div class="legend">${staff.activeShifts.map((st) => h`<span>${shiftChip(st)} ${st.name} · ${st.start_time} · ${st.duration_minutes / 60} óra</span>`)}
       <span><i class="sw today"></i> Mai nap</span><span><i class="sw weekend"></i> Hétvége / ünnep</span><span>🔒 Zárolt műszak</span>
-      ${S.manager ? h`<span><i class="sw issue"></i> Szabálysértés</span><span class="wish-mark off">✕</span> nem kér munkát <span class="wish-mark leave">🌴</span> szabadságigény <span class="wish-mark shift">N/É</span> kért műszak` : ""}
+      ${S.manager ? h`<span><i class="sw issue"></i> Szabálysértés</span><span class="wish-mark off">✕</span> nem kér munkát <span class="wish-mark leave">🌴</span> szabadságigény <span class="wish-mark shift">N/É</span> megjelölt műszak(ok)` : ""}
       ${S.edit ? h`<span><b>+</b> üres cellára kattintva új műszak · a műszakok húzással áthelyezhetők</span>` : ""}</div>`;
   }
 
@@ -165,7 +169,7 @@ export function createSchedule(ctx) {
       const wish = S.wishes.get(key);
       const dayIssue = (S.byEmpDay.get(key) || []).some((v) => v.severity === "hard");
       const mark = absence ? h`<span class="abs-mark" title="${KINDS[absence]?.label || absence} (jóváhagyva)">${KINDS[absence]?.ico || "⛔"}</span>`
-        : wish ? h`<span class="wish-mark ${wish.kind}" title="Igény: ${WISH_KINDS[wish.kind]?.label}${wish.shift_type_id ? " – " + staff.st.get(wish.shift_type_id)?.name : ""}">${wish.kind === "shift" ? staff.st.get(wish.shift_type_id)?.code : WISH_KINDS[wish.kind]?.ico}</span>` : "";
+        : wish ? h`<span class="wish-mark ${wish.kind}" title="Igény: ${wish.kind === "shift" ? "megjelölt műszak – " + wishCodes(wish, staff, "name") : WISH_KINDS[wish.kind]?.label}">${wish.kind === "shift" ? wishCodes(wish, staff, "code") : WISH_KINDS[wish.kind]?.ico}</span>` : "";
       const add = S.edit && e.active && !absence ? h`<button class="add" data-action="add-shift" data-emp="${e.id}" data-day="${d.date}" aria-label="Műszak hozzáadása: ${e.name}, ${fmtDate(d.date)}">+</button>` : "";
       return h`<td class="${dayCls(d)}${absence ? " absent" : ""}${dayIssue ? " issue-cell" : ""}" data-emp="${e.id}" data-day="${d.date}">${mark}${add}</td>`;
     };
@@ -342,11 +346,11 @@ export function createSchedule(ctx) {
     const busy = new Set(s.assignments.filter((a) => a.day === day).map((a) => a.employee_id));
     const cands = staff.employees.filter((e) => e.active && e.competencies.includes(p.competency_id) && !busy.has(e.id) && !S.absences.has(e.id + ":" + day))
       .map((e) => ({ e, h: S.hours.get(e.id), wish: S.wishes.get(e.id + ":" + day) }))
-      .sort((a, b) => ((b.wish?.kind === "shift" && b.wish.shift_type_id === +st) - (a.wish?.kind === "shift" && a.wish.shift_type_id === +st)) || ((a.wish?.kind === "off" || a.wish?.kind === "leave") - (b.wish?.kind === "off" || b.wish?.kind === "leave")) || ((a.h?.planned - a.h?.target) - (b.h?.planned - b.h?.target)));
+      .sort((a, b) => (wishHas(b.wish, +st) - wishHas(a.wish, +st)) || ((a.wish?.kind === "off" || a.wish?.kind === "leave") - (b.wish?.kind === "off" || b.wish?.kind === "leave")) || ((a.h?.planned - a.h?.target) - (b.h?.planned - b.h?.target)));
     const ok = await openForm({
       title: `${p.name} · ${shift.name}`, subtitle: fmtDateLong(day), wide: true,
       body: h`<p><b>Beosztva:</b> ${here.length ? here.map((a) => a.employee).join(", ") : "senki"}</p>
-        ${S.edit ? h`${select("Munkatárs hozzáadása", "employee_id", cands.map(({ e, h: x, wish }) => [e.id, `${e.name} – ${x ? `${x.planned}/${x.target} ó` : ""}${wish ? " · igény: " + (wish.kind === "shift" ? staff.st.get(wish.shift_type_id)?.code : WISH_KINDS[wish.kind].label) : ""}`]), { hint: "Rendezés: kért műszak elöl, a legkevesebb tervezett órával rendelkezők előbb; aki nem kért munkát, hátul." })}
+        ${S.edit ? h`${select("Munkatárs hozzáadása", "employee_id", cands.map(({ e, h: x, wish }) => [e.id, `${e.name} – ${x ? `${x.planned}/${x.target} ó` : ""}${wish ? " · igény: " + (wish.kind === "shift" ? wishCodes(wish, staff, "code") : WISH_KINDS[wish.kind].label) : ""}`]), { hint: "Rendezés: megjelölt műszak elöl, a legkevesebb tervezett órával rendelkezők előbb; aki nem kért munkát, hátul." })}
           ${p.stations.length > 1 ? select("Munkahely", "station", p.stations.map((x) => [x, x])) : ""}` : h`<p class="muted">A hónap nem szerkeszthető.</p>`}`,
       submitLabel: S.edit && cands.length ? "Beosztás" : null, cancelLabel: "Bezárás",
       onSubmit: (f) => post("/assignments", { day, employee_id: +f.get("employee_id"), position_id: +pos, shift_type_id: +st, station: f.get("station") || null }),
@@ -368,7 +372,7 @@ export function createSchedule(ctx) {
       title: "Műszak részletei", subtitle: fmtDateLong(a.day), wide: true,
       body: h`<dl class="details">
         <dt>Munkatárs</dt><dd>${a.employee}</dd><dt>Műszak</dt><dd>${shiftChip(st)} ${st?.name} · ${fmtDateTime(a.start_at)} – ${fmtDateTime(a.end_at)} (${a.hours} óra)</dd>
-        <dt>Pozíció</dt><dd>${a.position}${a.station ? " · " + a.station : ""}</dd><dt>Forrás</dt><dd>${{ manual: "kézi", generator: "automatikus generálás", handover: "műszakátadás" }[a.source] || a.source}${a.locked ? " · 🔒 zárolt" : ""}</dd>
+        <dt>Pozíció</dt><dd>${a.position}${a.station ? " · " + a.station : ""}</dd><dt>Forrás</dt><dd>${{ manual: "kézi", generator: "automatikus generálás", handover: "műszakátadás", swap: "műszakcsere" }[a.source] || a.source}${a.locked ? " · 🔒 zárolt" : ""}</dd>
         <dt>Megjegyzés</dt><dd>${a.note || "—"}</dd></dl>
         ${vs.length ? h`<div class="notice warn">${violationList(vs)}</div>` : ""}
         ${S.manager ? h`<fieldset class="detail-ops"><legend>Művelet</legend>
@@ -406,7 +410,7 @@ export function createSchedule(ctx) {
 
   async function versions() {
     const vs = await get(`/schedule/${state.month}/versions`);
-    const KIND = { snapshot: "Mentés", generation: "Generálás", publish: "Publikálás", handover: "Műszakátadás", restore: "Visszaállítás", approval: "Jóváhagyás" };
+    const KIND = { snapshot: "Mentés", generation: "Generálás", publish: "Publikálás", handover: "Műszakátadás", swap: "Műszakcsere", restore: "Visszaállítás", approval: "Jóváhagyás" };
     const ok = await openForm({
       title: `Beosztásverziók – ${fmtMonth(state.month)}`, subtitle: "Minden generálás, jóváhagyás, publikálás és műszakátadás új verziót hoz létre.", wide: true,
       body: h`${vs.length ? h`<div class="table-wrap versions"><table><thead><tr><th>Verzió</th><th>Típus</th><th>Leírás</th><th>Szerző</th><th>Időpont</th><th></th></tr></thead><tbody>${vs.map((v) => h`<tr><td><b>v${v.number}</b></td><td>${KIND[v.kind] || v.kind}</td><td class="wrap">${v.label} <small class="muted">(${v.assignments} műszak)</small></td><td>${v.author}</td><td title="${fmtDateTime(v.created)}">${relTime(v.created)}</td><td class="right">${btn("Előnézet", { action: "version-view", data: { id: v.id }, small: true })}</td></tr>`)}</tbody></table></div>` : emptyState({ ico: "🕘", title: "Még nincs mentett verzió" })}

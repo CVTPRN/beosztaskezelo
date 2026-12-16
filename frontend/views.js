@@ -8,6 +8,7 @@ import { createRequests } from "./views/requests.js";
 import { createReports } from "./views/reports.js";
 import { createAdmin } from "./views/admin.js";
 import { createMisc } from "./views/misc.js";
+import { createMyCalendar } from "./views/mycalendar.js";
 
 export function createViews(ctx) {
   const pages = {
@@ -44,17 +45,25 @@ export function createViews(ctx) {
   const reports = createReports(ctx);
   const admin = createAdmin(ctx);
   const misc = createMisc(ctx, requests);
+  const mycal = createMyCalendar(ctx);
   const isManager = () => ctx.isManager();
 
   const routes = {
     // Munka
     attekintes: { title: "Áttekintés", subtitle: "A legfontosabb információk egy helyen", ico: "🏠", section: "Munka", monthly: true, view: misc.overview },
-    beosztas: { title: "Beosztás", subtitle: "Havi munkarend – havi, heti és napi nézet", ico: "📅", section: "Munka", monthly: true, view: schedule.page },
-    igenyeim: { title: "Beosztásigényem", subtitle: "Havi műszak-, szabadnap- és túlóraigények", ico: "🗓️", section: "Munka", monthly: true, employee: true, view: () => wishes.editor(null) },
+    // Staff: personal calendar (week/month, own/full). Managers: the schedule editor; their own calendar is "beosztasom".
+    beosztas: {
+      title: "Beosztás", ico: "📅", section: "Munka",
+      get subtitle() { return isManager() ? "Havi munkarend – havi, heti és napi nézet" : "Saját és teljes beosztás – heti és havi nézet"; },
+      get monthly() { return isManager(); },
+      view: () => (isManager() ? schedule.page() : mycal.page()),
+    },
+    beosztasom: { title: "Saját beosztásom", subtitle: "Heti és havi naptár, műszakcsere, naptárexport", ico: "🗓", section: "Munka", manager: true, employee: true, view: mycal.page },
+    igenyeim: { title: "Beosztásigényem", subtitle: "Vállalt műszakok, szabadnapok, szabadság és túlóra", ico: "🗓️", section: "Munka", monthly: true, employee: true, view: () => wishes.editor(null) },
     muszakpiac: { title: "Műszakpiac", subtitle: "Műszak felajánlása és átvétele", ico: "🤝", section: "Munka", employee: true, badge: (s) => s.open_offers, view: requests.market },
     kerelmek: {
       title: "Kérelmek", subtitle: "Szabadság, távollét, műszakátadás jóváhagyása", ico: "📝", section: "Munka",
-      badge: (s) => (isManager() ? s.pending_requests : s.my_pending), badgeTone: "accent", view: requests.requests,
+      badge: (s) => (isManager() ? s.pending_requests : s.my_pending + (s.swap_invites || 0)), badgeTone: "accent", view: requests.requests,
     },
     // Vezetés
     dashboard: { title: "Vezetői dashboard", subtitle: "Beosztás minősége, kapacitás, riportok és exportok", ico: "📈", section: "Vezetés", manager: true, monthly: true, view: reports.dashboard },
@@ -88,7 +97,7 @@ export function createViews(ctx) {
   };
 
   const actions = {
-    ...schedule.actions, ...generation.actions, ...wishes.actions, ...requests.actions, ...admin.actions, ...misc.actions,
+    ...schedule.actions, ...mycal.actions, ...generation.actions, ...wishes.actions, ...requests.actions, ...admin.actions, ...misc.actions,
   };
 
   return { routes, actions, pages };

@@ -5,7 +5,7 @@ import sys
 from playwright.sync_api import sync_playwright
 B = "http://127.0.0.1:8765"
 PW = "Helyi-demo-2026!"
-ROUTES = ["attekintes", "beosztas?honap=2027-01", "igenyeim?honap=2027-01", "muszakpiac", "kerelmek", "dashboard?honap=2027-01", "generalas?honap=2027-01",
+ROUTES = ["attekintes", "beosztas", "beosztasom", "beosztas?honap=2027-01", "igenyeim?honap=2027-01", "muszakpiac", "kerelmek", "dashboard?honap=2027-01", "generalas?honap=2027-01",
           "igenyek?honap=2027-01", "igeny?dolgozo=5&honap=2027-01", "munkatarsak", "ertekeles", "otletek", "ertesitesek", "eljarasrend", "eszkozok",
           "osztalyok", "poziciok", "kompetenciak", "munkavallalok", "muszaktipusok", "letszam", "szabalyok", "munkaidokeretek?honap=2027-01",
           "optimalizalas", "unnepnapok?honap=2027-01", "fiokok", "naplo"]

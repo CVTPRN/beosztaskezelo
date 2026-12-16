@@ -12,7 +12,7 @@ export const KINDS = {
   absence: { label: "Egyéb távollét", ico: "🧳", hint: "Tervezett távollét (pl. továbbképzés). Jóváhagyás után kötelező korlát." },
   shift_request: { label: "Műszakigény", ico: "🙋", hint: "Szöveges műszakigény. A napi igényeket a Beosztásigény naptárban add meg." },
   overtime: { label: "Túlóra", ico: "⏱️", hint: "Túlóra-vállalás jelzése egy időszakra. A havi vállalást a Beosztásigény oldalon add meg." },
-  swap: { label: "Csereigény", ico: "🔁", shift: true, hint: "Csereigény rögzítése egy saját műszakodra; a vezető átosztással rendezi." },
+  swap: { label: "Műszakcsere", ico: "🔁", shift: true, hint: "Kétoldalú műszakcsere: a Beosztás oldalon a saját műszakodra kattintva kezdeményezheted. A kolléga elfogadása után a vezető hagyja jóvá." },
   offer: { label: "Műszakátadás", ico: "🤝", shift: true, hint: "Saját műszakod felajánlása a Műszakpiacon. Publikált hónapban az átvételt vezető hagyja jóvá." },
   idea: { label: "Ötlet", ico: "💡", hint: "Javaslat a közös munka jobbá tételére." },
 };
@@ -65,3 +65,18 @@ export function bars(rows, { max, unit = "", tone = "" } = {}) {
 export const downloadLink = (href, label, ico = "⬇") => h`<a class="btn ghost sm" href="${href}" download>${ico} ${label}</a>`;
 export const rawHtml = (s) => raw(s);
 export { esc };
+
+/* ---------- Calendar export ---------- */
+export const CAL_TZ = "Europe/Budapest";
+const gdate = (iso) => iso.slice(0, 19).replace(/[-:]/g, "");
+/** Google Calendar "add event" link for one shift (times are department-local, hence ctz). */
+export function gcalUrl(a) {
+  const name = a.shift_name || a.shift || "Műszak";
+  const p = new URLSearchParams({
+    action: "TEMPLATE", text: `${name} műszak – ${a.position}`, dates: `${gdate(a.start_at)}/${gdate(a.end_at)}`, ctz: CAL_TZ,
+    location: a.location || a.position, details: `${name} műszak (${a.hours} óra)\nHely: ${a.location || a.position}`,
+  });
+  return "https://calendar.google.com/calendar/render?" + p.toString();
+}
+/** .ics download (Apple Calendar opens it directly; Google Calendar can import it). */
+export const icsUrl = (params) => "/api/my-assignments.ics" + qs(params);

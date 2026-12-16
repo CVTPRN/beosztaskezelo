@@ -14,8 +14,12 @@ export function createRequests(ctx) {
   function requestActions(r, compact = false) {
     if (!OPEN.includes(r.status)) return r.target_name ? h`<small class="muted">Átvette: ${r.target_name}</small>` : "";
     const out = [];
-    if (isManager() && (APPROVABLE.includes(r.kind) || (r.kind === "offer" && r.status === "awaiting_approval")))
-      out.push(btn(compact ? "" : r.kind === "idea" ? "Megvalósítjuk" : r.kind === "offer" ? "Átadás jóváhagyása" : "Jóváhagyás", { action: "decide", data: { id: r.id, status: "approved" }, tone: "secondary", small: true, ico: "✓", title: "Jóváhagyás" }));
+    if (r.kind === "swap" && r.status === "pending" && r.target_employee === me()) {
+      out.push(btn(compact ? "" : "Elfogadom", { action: "swap-accept", data: { id: r.id }, tone: "secondary", small: true, ico: "✓", title: "Csere elfogadása (utána vezetői jóváhagyás)" }));
+      out.push(btn(compact ? "" : "Nem fogadom el", { action: "swap-decline", data: { id: r.id }, tone: "danger", small: true, ico: "✕", title: "Csere elutasítása" }));
+    }
+    if (isManager() && (APPROVABLE.includes(r.kind) || (["offer", "swap"].includes(r.kind) && r.status === "awaiting_approval")))
+      out.push(btn(compact ? "" : r.kind === "idea" ? "Megvalósítjuk" : r.kind === "offer" ? "Átadás jóváhagyása" : r.kind === "swap" ? "Csere jóváhagyása" : "Jóváhagyás", { action: "decide", data: { id: r.id, status: "approved" }, tone: "secondary", small: true, ico: "✓", title: "Jóváhagyás" }));
     if (isManager() && r.employee_id !== me()) out.push(btn(compact ? "" : "Elutasítás", { action: "decide", data: { id: r.id, status: "rejected" }, tone: "danger", small: true, ico: "✕", title: "Elutasítás" }));
     if (r.employee_id === me()) out.push(btn("Visszavonás", { action: "decide", data: { id: r.id, status: "cancelled" }, small: true }));
     return h`<div class="actions nowrap">${out}</div>`;
@@ -25,7 +29,7 @@ export function createRequests(ctx) {
     const heads = [...(showEmp ? ["Munkatárs"] : []), "Típus", "Időszak", ...(compact ? [] : ["Részletek", "Beadva", "Állapot"]), ""];
     return table(heads, rs.map((r) => h`<tr>
       ${showEmp ? h`<td><b>${r.employee}</b></td>` : ""}<td>${kindLabel(r.kind)}${r.source === "wish" ? h`<br><small class="muted">beosztásigényből</small>` : ""}</td>
-      <td>${fmtRange(r.day, r.end_day)}${r.shift ? h`<br><small class="muted">${r.shift} · ${r.position}</small>` : ""}${r.target_name ? h`<br><small>→ ${r.target_name}</small>` : ""}</td>
+      <td>${fmtRange(r.day, r.end_day)}${r.shift ? h`<br><small class="muted">${r.shift} · ${r.position}</small>` : ""}${r.target_shift ? h`<br><small>⇄ ${fmtDate(r.target_shift.day)} · ${r.target_shift.shift} · ${r.target_shift.position}</small>` : ""}${r.target_name ? h`<br><small>${r.kind === "swap" ? "⇄" : "→"} ${r.target_name}</small>` : ""}</td>
       ${compact ? "" : h`<td class="wrap">${r.note || h`<span class="muted">—</span>`}</td><td><small class="muted" title="${fmtDateTime(r.created)}">${relTime(r.created)}</small></td>`}
       ${compact ? "" : h`<td>${statusPill(r.status)}</td>`}<td class="right">${requestActions(r, compact)}</td></tr>`), "requests");
   }
@@ -33,7 +37,7 @@ export function createRequests(ctx) {
   const reqFilter = { tab: "pending", kind: "", q: "" };
   async function requests() {
     const [all, sum] = await Promise.all([get("/requests"), get("/summary" + qs({ month: state.month }))]);
-    const base = all.filter((r) => r.kind !== "idea" && (r.kind !== "offer" || r.employee_id === me() || r.status === "awaiting_approval" || isManager()));
+    const base = all.filter((r) => r.kind !== "idea" && (r.kind !== "offer" || r.employee_id === me() || r.target_employee === me() || r.status === "awaiting_approval" || isManager()));
     const isOpen = (r) => OPEN.includes(r.status);
     const counts = { pending: base.filter(isOpen).length, closed: base.filter((r) => !isOpen(r)).length, all: base.length };
     const dl = sum.upcoming_deadline;
@@ -61,6 +65,19 @@ export function createRequests(ctx) {
     };
   }
 
+  async function swapAccept({ id }) {
+    try { await post(`/swaps/${id}/accept`); toast("Csere elfogadva – vezetői jóváhagyásra vár."); }
+    catch (err) { const vs = err.data?.violations; toast(vs?.length ? vs[0].message : err.message, "error", 9000); }
+    ctx.refresh();
+  }
+  async function swapDecline({ id }) {
+    const yes = await confirmDialog({ title: "Nem fogadod el a cserét?", message: "A kezdeményező értesítést kap.", confirmLabel: "Elutasítás", danger: true });
+    if (!yes) return;
+    await post(`/swaps/${id}/decline`);
+    toast("Csere elutasítva.");
+    ctx.refresh();
+  }
+
   async function decide({ id, status }) {
     let note = "";
     if (status !== "approved") {
@@ -85,7 +102,7 @@ export function createRequests(ctx) {
     const from = state.month < currentMonth() ? currentMonth() : state.month;
     const months = [from, addMonths(from, 1)];
     const mine = (await Promise.all(months.map((m) => get("/my-assignments" + qs({ month: m }))))).flat().filter((a) => a.day >= today);
-    const kinds = Object.entries(KINDS).filter(([k]) => k !== "idea").map(([k, v]) => [k, `${v.ico} ${v.label}`]);
+    const kinds = Object.entries(KINDS).filter(([k]) => k !== "idea" && k !== "swap").map(([k, v]) => [k, `${v.ico} ${v.label}`]);
     const defDay = state.month <= currentMonth() ? today : `${state.month}-01`;
     const ok = await openForm({
       title: kind === "offer" ? "Műszak átadása" : "Új kérelem",
@@ -205,5 +222,5 @@ export function createRequests(ctx) {
     if (ok) { toast("Köszönjük az ötletet! 💡"); ctx.refresh(); }
   }
 
-  return { requests, market, ideas, requestRows, actions: { decide, "new-request": newRequest, claim, "new-idea": newIdea } };
+  return { requests, market, ideas, requestRows, actions: { decide, "new-request": newRequest, claim, "new-idea": newIdea, "swap-accept": swapAccept, "swap-decline": swapDecline } };
 }

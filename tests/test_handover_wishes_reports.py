@@ -69,9 +69,16 @@ def test_wishes_deadline_and_leave_requests(api, org):
     w = api.put(f"/wishes/{m}", {"days": [{"day": days[1].isoformat(), "kind": "leave"}, {"day": days[2].isoformat(), "kind": "leave"},
                                            {"day": days[5].isoformat(), "kind": "off"}, {"day": days[6].isoformat(), "kind": "shift", "shift_type_id": org["shift"]["N"]["id"]},
                                            {"day": days[7].isoformat(), "kind": "any"}],
-                                  "preference": {"overtime": True, "max_hours": 24, "preferred_position_id": org["pos"]["J/1"]["id"], "prefers_long_blocks": True},
-                                  "submit": True})
-    assert len(w["days"]) == 5 and w["preference"]["submitted_at"]
+                                  "preference": {"overtime": True, "max_hours": 24, "prefers_long_blocks": True}})
+    assert sum(1 for d in w["days"] if d["status"]) == 3 and sum(s["marked"] for d in w["days"] for s in d["shifts"]) == 3
+    # submission needs frame x 1.5 hours of marked shifts (v0.3)
+    api.put(f"/wishes/{m}", {"days": [], "submit": True}, 409)
+    extra = [{"day": d.isoformat(), "kind": "any"} for d in days[8:20]]
+    w = api.put(f"/wishes/{m}", {"days": [{"day": days[1].isoformat(), "kind": "leave"}, {"day": days[2].isoformat(), "kind": "leave"},
+                                           {"day": days[5].isoformat(), "kind": "off"}, {"day": days[6].isoformat(), "kind": "shift", "shift_type_id": org["shift"]["N"]["id"]},
+                                           {"day": days[7].isoformat(), "kind": "any"}, *extra],
+                                  "preference": {"overtime": True, "max_hours": 24, "prefers_long_blocks": True}, "submit": True})
+    assert w["preference"]["submitted_at"] and w["hours"]["can_submit"]
     leave = [a for a in w["absences"] if a["source"] == "wish"]
     assert len(leave) == 1 and leave[0]["day"] == days[1].isoformat() and leave[0]["end_day"] == days[2].isoformat() and leave[0]["status"] == "pending"
     api.put(f"/wishes/{m}", {"days": [{"day": days[1].isoformat(), "kind": "shift"}]}, 422)  # shift wish needs a shift type

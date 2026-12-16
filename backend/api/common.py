@@ -82,3 +82,21 @@ def model_dict(obj, *fields: str) -> dict:
         v = getattr(obj, f)
         out[f] = v.isoformat() if hasattr(v, "isoformat") else v
     return out
+
+
+def cancel_open_requests(db: Session, assignment_ids: set[int], reason: str, keep_request: int | None = None) -> int:
+    """Cancel open offers/swaps that involve any of the given shifts (the shift changed hands or was deleted)."""
+    from ..models import WorkRequest
+    if not assignment_ids:
+        return 0
+    n = 0
+    for r in db.scalars(select(WorkRequest).where(WorkRequest.kind.in_(("offer", "swap")), WorkRequest.status.in_(("pending", "awaiting_approval")),
+                                                  WorkRequest.assignment_id.in_(assignment_ids) | WorkRequest.target_assignment_id.in_(assignment_ids))):
+        if r.id == keep_request:
+            continue
+        r.status = "cancelled"
+        notify(db, r.employee_id, f"Kérelem #{r.id}: {reason}")
+        if r.target_employee:
+            notify(db, r.target_employee, f"Kérelem #{r.id}: {reason}")
+        n += 1
+    return n

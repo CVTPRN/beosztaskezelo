@@ -46,12 +46,14 @@ def month_report(db: Session, month: str, ctx: PlanningContext | None = None) ->
     for eid, wishes in ctx.wishes.items():
         for d, w in wishes.items():
             work = by_day.get(eid, {}).get(d)
-            if w.kind == "shift":
-                wish_stats["shift_total"] += 1
-                wish_stats["shift_met"] += int(bool(work and work.shift_type_id == w.shift_type_id))
-            elif w.kind in ("off", "leave"):
+            if w.kind in ("off", "leave"):
                 wish_stats[f"{w.kind}_total"] += 1
                 wish_stats[f"{w.kind}_met"] += int(work is None)
+    # marked shifts: share of the shifts of employees with marks that fall on a marked shift
+    for eid, marks in ctx.shift_wishes.items():
+        for it in by_day.get(eid, {}).values():
+            wish_stats["shift_total"] += 1
+            wish_stats["shift_met"] += int(it.shift_type_id in marks.get(it.day, set()))
     pref_total = wish_stats["shift_total"] + wish_stats["off_total"] + wish_stats["leave_total"]
     pref_met = wish_stats["shift_met"] + wish_stats["off_met"] + wish_stats["leave_met"]
     competent = sum(1 for it in ctx.assignments if ctx.eligible(it.employee_id, it.position_id))

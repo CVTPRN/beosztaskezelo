@@ -130,7 +130,7 @@ function showLogin(message = "", tone = "error") {
   $("#login-form [name=username]").focus();
 }
 function boot(session) {
-  state.session = session; setCsrf(session.csrf);
+  state.session = session; setCsrf(session.csrf); state.calSeen = null;
   $("#login").hidden = true; $("#app").hidden = false;
   const name = session.name || session.username;
   $("#identity").innerHTML = str(h`<span class="avatar" aria-hidden="true">${name.split(" ").map((x) => x[0]).join("").slice(0, 2)}</span><span><b>${name}</b><small>${session.role_label || session.role} · ${session.username}</small></span>`);

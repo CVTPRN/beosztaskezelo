@@ -5,7 +5,7 @@ import {
   $, $$, h, raw, str, btn, pill, panel, emptyState, table, stat, progress, stars, icon, input, select, textarea, toggle, toast, openForm,
   todayStr, currentMonth, addMonths, daysUntil, fmtMonth, fmtDate, fmtDateLong, fmtDateTime, fmtRange, relTime, greeting, firstName,
 } from "../ui.js";
-import { KINDS, APPROVABLE, statusPill, qs, matches, debounce, shiftChip, initials, fmtHours, compPill } from "./common.js";
+import { KINDS, APPROVABLE, statusPill, qs, matches, debounce, shiftChip, initials, fmtHours, compPill, gcalUrl, icsUrl } from "./common.js";
 
 const SCORES = [[5, "5 – Kiváló"], [4, "4 – Jó"], [3, "3 – Megfelelő"], [2, "2 – Fejlesztendő"], [1, "1 – Nem megfelelő"]];
 
@@ -54,8 +54,10 @@ export function createMisc(ctx, requestsView) {
     if (sum.unread) todos.push(link(`${sum.unread} olvasatlan értesítés`, "ertesitesek"));
     const todoPanel = panel({ title: "Teendők", body: todos.length ? h`<ul class="todo">${todos}</ul>` : emptyState({ ico: "🎉", title: "Minden rendben", text: "Nincs teendőd." }) });
     const shiftsPanel = hasEmp ? panel({
-      title: "Következő műszakjaim", actions: btn("Beosztás", { action: "go", data: { page: "beosztas" }, small: true }),
-      body: upcoming.length ? h`<ul class="shift-list">${upcoming.slice(0, 6).map((a) => h`<li>${shiftChip(stOf(a))}<div><b>${fmtDateLong(a.day)}</b><small class="muted">${stOf(a)?.name || a.shift} · ${a.position}</small></div>${a.published ? "" : pill("tervezet", "wait")}${a.offered ? pill("felajánlva", "") : ""}</li>`)}</ul>`
+      title: "Következő műszakjaim",
+      actions: h`${upcoming.some((a) => a.published) ? h`<a class="btn ghost sm" href="${icsUrl({ start: today })}" download title="Minden következő publikált műszak egy fájlban (Apple Naptár; Google Naptárba importálható)">📆 Összes (.ics)</a>` : ""}${btn("Beosztás", { action: "go", data: { page: isManager() ? "beosztasom" : "beosztas" }, small: true })}`,
+      body: upcoming.length ? h`<ul class="shift-list">${upcoming.slice(0, 6).map((a) => h`<li>${shiftChip(stOf(a))}<div><b>${fmtDateLong(a.day)}</b><small class="muted">${stOf(a)?.name || a.shift} · ${a.start_at.slice(11, 16)}–${a.end_at.slice(11, 16)} · ${a.position}</small></div>${a.published ? "" : pill("tervezet", "wait")}${a.offered ? pill("felajánlva", "") : ""}
+          ${a.published ? h`<span class="export-links"><a class="btn ghost sm" href="${gcalUrl({ ...a, shift_name: stOf(a)?.name })}" target="_blank" rel="noopener" title="Hozzáadás a Google Naptárhoz" aria-label="${fmtDate(a.day)} műszak hozzáadása a Google Naptárhoz">Google</a><a class="btn ghost sm" href="${icsUrl({ id: a.id })}" download title="Apple Naptár (.ics)" aria-label="${fmtDate(a.day)} műszak letöltése Apple Naptárhoz">Apple</a></span>` : ""}</li>`)}</ul>`
         : emptyState({ ico: "🛋️", title: "Nincs közelgő műszakod" }),
     }) : "";
     const notesPanel = hasEmp ? panel({

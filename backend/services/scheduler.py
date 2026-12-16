@@ -15,7 +15,7 @@ Hard constraints (never violated, priority 1)
 Soft objective (weights are configurable)
   2 shortage below min staffing (slack variables, solved first in phase 1)
   3 deviation from the monthly working-time frame, overtime
-  4 wishes (requested shift / day off / unapproved leave), preferred position
+  4 wishes (marked shifts / day off / unapproved leave)
   5 fairness of night and weekend shifts, blocks longer than the preferred length
   6 small reward for filling positions up to their maximum
 
@@ -250,8 +250,10 @@ class ScheduleModel:
             night_counts[e.id] = sum(nights) + sum(1 for a in self.locked if a.employee_id == e.id and a.is_night)
             weekend_counts[e.id] = sum(weekends) + sum(1 for a in self.locked if a.employee_id == e.id and _weekendish(ctx, a.day))
 
-            # wishes and preferences (scaled x60 to match the per-minute hour terms)
+            # wishes (scaled x60 to match the per-minute hour terms). Marked shifts are availability/requests:
+            # working a marked shift is rewarded, any other shift is penalised once the employee marked anything.
             wishes = ctx.wishes.get(e.id, {})
+            marks = ctx.shift_wishes.get(e.id, {})
             leave = self.pending_leave.get(e.id, set())
             for d in ctx.days:
                 wish = wishes.get(d)
@@ -263,19 +265,15 @@ class ScheduleModel:
                     self.pref_terms.append((w["wish_leave_violated"] * 60, sum(day_vars)))
                 elif wish and wish.kind == "off":
                     self.pref_terms.append((w["wish_off_violated"] * 60, sum(day_vars)))
-                elif wish and wish.kind == "shift" and wish.shift_type_id:
+                elif marks:
+                    marked = marks.get(d, set())
                     for sid, vs in vs_by_shift.items():
                         if not vs:
                             continue
-                        if sid == wish.shift_type_id:
+                        if sid in marked:
                             self.pref_terms.append((-w["wish_shift_fulfilled"] * 60, sum(vs)))
                         else:
                             self.pref_terms.append((w["wish_shift_other"] * 60, sum(vs)))
-            pref = ctx.prefs.get(e.id)
-            if pref and pref.preferred_position_id:
-                pv = [v for d, sid, pid, v in by_emp[e.id] if pid == pref.preferred_position_id]
-                if pv:
-                    self.pref_terms.append((-w["preferred_position"] * 60, sum(pv)))
 
         # fairness: minimise the employment-adjusted maximum of night / weekend shifts
         self.fair_terms = []

@@ -19,7 +19,8 @@ def test_full_month_generation_95_employees(api, org):
     days = month_days(m)
     # an approved absence and some wishes
     staff = api.login("dolgozo")
-    api.put(f"/wishes/{m}", {"days": [{"day": days[4].isoformat(), "kind": "off"}, {"day": days[5].isoformat(), "kind": "shift", "shift_type_id": org["shift"]["É"]["id"]}],
+    marks = [{"day": d.isoformat(), "kind": "any"} for i, d in enumerate(days) if i not in (3, 4, 5, 9, 10, 11, 12)]  # 3: night before the day off
+    api.put(f"/wishes/{m}", {"days": [{"day": days[4].isoformat(), "kind": "off"}, {"day": days[5].isoformat(), "kind": "shift", "shift_type_id": org["shift"]["É"]["id"]}, *marks],
                              "preference": {"overtime": False}, "submit": True})
     rid = api.post("/requests", {"kind": "vacation", "day": days[10].isoformat(), "end_day": days[12].isoformat()}, 201)["id"]
     api.login("admin")
@@ -36,6 +37,7 @@ def test_full_month_generation_95_employees(api, org):
     rows = api.get("/schedule", month=m)["assignments"]
     mine = {a["day"] for a in rows if a["employee_id"] == staff["employee_id"]}
     assert not mine & {days[10].isoformat(), days[11].isoformat(), days[12].isoformat()}  # approved absence = hard
+    assert rep_wish_ok(api, m)
     hours = api.get(f"/schedule/{m}/hours")
     assert sum(h["overtime"] for h in hours) == 0  # nobody offered overtime -> none planned
     assert all(h["planned"] <= h["target"] + h["allowance"] for h in hours)
@@ -45,6 +47,12 @@ def test_full_month_generation_95_employees(api, org):
     # approve + publish works for a complete plan
     api.post(f"/months/{m}/approve", {})
     api.put(f"/months/{m}", {"published": True})
+
+
+def rep_wish_ok(api, m):
+    """Marked-shift statistics are reported (share of shifts falling on a marked shift)."""
+    pref = api.get(f"/reports/{m}")["preferences"]
+    return pref["shift_total"] > 0 and 0 <= pref["shift_met"] <= pref["shift_total"]
 
 
 def _deactivate_all_but(n_keep_ids):

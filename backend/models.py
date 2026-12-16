@@ -20,6 +20,11 @@ def _now() -> datetime:
     return datetime.now().replace(microsecond=0)
 
 
+def _now_precise() -> datetime:
+    """Sub-second precision: a change right after publication / a visit must still compare as later."""
+    return datetime.now()
+
+
 class Institution(Base):
     __tablename__ = "institutions"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -161,6 +166,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(16))
     employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    schedule_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # last visit of the schedule calendar
     __table_args__ = (CheckConstraint("role IN ('admin','manager','staff')", name="ck_user_role"),)
 
 
@@ -211,6 +217,7 @@ class Assignment(Base):
     source: Mapped[str] = mapped_column(String(16), default="manual")
     note: Mapped[str] = mapped_column(String(300), default="")
     created: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    updated: Mapped[datetime] = mapped_column(DateTime, default=_now_precise, onupdate=_now_precise)  # drives "changed since last visit"
     __table_args__ = (UniqueConstraint("employee_id", "day", "shift_type_id"), Index("ix_assign_slot", "day", "shift_type_id", "position_id"))
 
 
@@ -238,6 +245,8 @@ class WorkRequest(Base):
     note: Mapped[str] = mapped_column(String(500), default="")
     status: Mapped[str] = mapped_column(String(20), default="pending")
     assignment_id: Mapped[int | None] = mapped_column(ForeignKey("assignments.id", ondelete="SET NULL"), nullable=True)
+    # swap: the colleague's shift that the requester would take in exchange
+    target_assignment_id: Mapped[int | None] = mapped_column(ForeignKey("assignments.id", ondelete="SET NULL", name="fk_requests_target_assignment"), nullable=True)
     target_employee: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), nullable=True)
     source: Mapped[str] = mapped_column(String(16), default="manual")
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -246,7 +255,10 @@ class WorkRequest(Base):
 
 
 class ScheduleWish(Base):
-    """kind: shift (shift_type_id set), any, off (szabadnap kérés), leave (szabadság kérés)."""
+    """Day-level wish: off (szabadnap / nem szeretnék dolgozni) or leave (szabadság kérés).
+
+    Since v0.3 shift wishes live in ShiftWish (several per day); the legacy kinds "shift"/"any"
+    were migrated there and are no longer written. shift_type_id is kept for schema compatibility."""
     __tablename__ = "schedule_wishes"
     id: Mapped[int] = mapped_column(primary_key=True)
     employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"))
@@ -257,13 +269,26 @@ class ScheduleWish(Base):
     __table_args__ = (UniqueConstraint("employee_id", "day"),)
 
 
+class ShiftWish(Base):
+    """One marked shift (beosztásigény): the employee is available for / asks for this shift.
+    Several per day are allowed, also mutually conflicting ones; the rules apply when the schedule is built."""
+    __tablename__ = "shift_wishes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    month: Mapped[str] = mapped_column(String(7), index=True)
+    day: Mapped[date] = mapped_column(Date)
+    shift_type_id: Mapped[int] = mapped_column(ForeignKey("shift_types.id", ondelete="CASCADE"))
+    created: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    __table_args__ = (UniqueConstraint("employee_id", "day", "shift_type_id"),)
+
+
 class MonthlyPreference(Base):
     __tablename__ = "preferences"
     employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"), primary_key=True)
     month: Mapped[str] = mapped_column(String(7), primary_key=True)
     overtime: Mapped[bool] = mapped_column(Boolean, default=False)
-    max_hours: Mapped[int] = mapped_column(Integer, default=0)  # max overtime hours offered
-    preferred_position_id: Mapped[int | None] = mapped_column(ForeignKey("positions.id"), nullable=True)
+    max_hours: Mapped[int] = mapped_column(Integer, default=0)  # max overtime hours offered (multiple of 12)
+    preferred_position_id: Mapped[int | None] = mapped_column(ForeignKey("positions.id"), nullable=True)  # deprecated in v0.3, kept for old data
     prefers_long_blocks: Mapped[bool] = mapped_column(Boolean, default=False)
     note: Mapped[str] = mapped_column(String(500), default="")
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

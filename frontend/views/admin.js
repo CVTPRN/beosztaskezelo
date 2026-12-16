@@ -22,7 +22,7 @@ const AUDIT = {
   "config.rules": "Munkarendi szabályok új verziója", "config.weights": "Optimalizálási súlyok új verziója",
   "hour_frame.set": "Egyéni munkaidőkeret", "hour_frame.delete": "Egyéni munkaidőkeret törlése", "holiday.create": "Naptárnap felvétele", "holiday.delete": "Naptárnap törlése",
   "request.create": "Kérelem beadása", "request.approved": "Kérelem jóváhagyása", "request.rejected": "Kérelem elutasítása", "request.cancelled": "Kérelem visszavonása",
-  "offer.claim": "Műszak átvétele", "wishes.submit": "Beosztásigény leadása", "preference.save": "Preferencia mentése",
+  "offer.claim": "Műszak átvétele", "swap.accept": "Műszakcsere elfogadása", "swap.decline": "Műszakcsere elutasítása", "assignment.swap": "Műszakcsere végrehajtása", "wishes.day": "Szabadnap/szabadság jelölése", "wishes.bulk": "Műszakjelölések tömeges módosítása", "wishes.submit": "Beosztásigény leadása", "preference.save": "Preferencia mentése",
   "document.publish": "Dokumentum publikálása", "device.update": "Eszközállapot", "evaluation.save": "Értékelés mentése", "evaluation.share": "Értékelés megosztása",
   "report.export": "Riport exportálása",
 };
@@ -322,7 +322,7 @@ export function createAdmin(ctx) {
     if (item.type === "bool") return disabled
       ? h`<div class="cfg-row cfg-static"><b>${item.label}</b> ${pill(value ? "bekapcsolva" : "kikapcsolva", value ? "good" : "")}${item.locked ? h` <small class="muted">· nem kapcsolható ki</small>` : ""}${item.hint ? h`<small class="hint">${item.hint}</small>` : ""}</div>`
       : h`<div class="cfg-row">${toggle(item.label, item.key, value, item.hint)}</div>`;
-    return h`<div class="cfg-row">${input(item.label + (item.unit ? ` (${item.unit})` : ""), item.key, { type: "number", value, min: item.min ?? 0, max: item.max, required: true, hint: item.hint, disabled })}</div>`;
+    return h`<div class="cfg-row">${input(item.label + (item.unit ? ` (${item.unit})` : ""), item.key, { type: "number", value, min: item.min ?? 0, max: item.max, step: item.step ?? 1, required: true, hint: item.hint, disabled })}</div>`;
   }
   async function configPage(kind) {
     const isAdmin = ctx.isAdmin();

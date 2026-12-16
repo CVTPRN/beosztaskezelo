@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import (
-    Assignment, Employee, HourBalance, HourFrame, MonthlyPreference, MonthPlan, Position, ScheduleWish, ShiftType, WorkRequest,
+    Assignment, Employee, HourBalance, HourFrame, MonthlyPreference, MonthPlan, Position, ScheduleWish, ShiftType, ShiftWish, WorkRequest,
 )
 from . import settings as cfg
 from .calendar import WorkCalendar, add_months, load_calendar, month_bounds, month_days, shift_window
@@ -76,12 +76,13 @@ class PlanningContext:
     employees: dict[int, Employee]
     effective: dict[int, set[int]]
     absences: dict[int, dict[date, str]]
-    wishes: dict[int, dict[date, ScheduleWish]]
+    wishes: dict[int, dict[date, ScheduleWish]]          # day-level wishes: off / leave
     prefs: dict[int, MonthlyPreference]
     frames: dict[int, Frame]
     published: bool
     assignments: list[ShiftItem] = field(default_factory=list)       # inside the month
     neighbours: list[ShiftItem] = field(default_factory=list)        # context days outside the month
+    shift_wishes: dict[int, dict[date, set[int]]] = field(default_factory=dict)  # employee -> day -> marked shift type ids
 
     # ----- helpers -----
     def eligible(self, employee_id: int, position_id: int) -> bool:
@@ -145,6 +146,9 @@ def load_context(db: Session, month: str) -> PlanningContext:
     wishes: dict[int, dict[date, ScheduleWish]] = defaultdict(dict)
     for w in db.scalars(select(ScheduleWish).where(ScheduleWish.month == month)).all():
         wishes[w.employee_id][w.day] = w
+    shift_wishes: dict[int, dict[date, set[int]]] = defaultdict(lambda: defaultdict(set))
+    for sw in db.scalars(select(ShiftWish).where(ShiftWish.month == month)).all():
+        shift_wishes[sw.employee_id][sw.day].add(sw.shift_type_id)
     prefs = {p.employee_id: p for p in db.scalars(select(MonthlyPreference).where(MonthlyPreference.month == month)).all()}
     overrides = {h.employee_id: h for h in db.scalars(select(HourFrame).where(HourFrame.month == month)).all()}
     prev = add_months(month, -1)
@@ -157,4 +161,5 @@ def load_context(db: Session, month: str) -> PlanningContext:
     outside = [ShiftItem.from_row(a) for a in rows if not first <= a.day <= last]
     plan = db.get(MonthPlan, month)
     return PlanningContext(month, days, first, last, rules, rules_version, cal, shift_types, positions, staffing, index, employees,
-                           effective, dict(absences), dict(wishes), prefs, frames, bool(plan and plan.published), inside, outside)
+                           effective, dict(absences), dict(wishes), prefs, frames, bool(plan and plan.published), inside, outside,
+                           {eid: dict(days_) for eid, days_ in shift_wishes.items()})
