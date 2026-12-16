@@ -91,4 +91,27 @@ class AppTest(unittest.TestCase):
         assigned=self.client.get("/api/schedule",params={"month":self.month}).json()["assignments"]
         self.assertTrue(any(a["day"]==A["day"] and a["employee_id"]==1 for a in assigned))
         self.assertFalse(any(a["id"]==aid and a["employee_id"]==3 for a in assigned))
+    def test_strict_dates_and_month_state(self):
+        self.login()
+        compact=self.month.replace("-","")+"20"
+        self.write("POST","/api/assignments",{"day":compact,"employee_id":5,"position_id":1,"shift":"N"},422)
+        self.assertEqual(self.client.get("/api/schedule",params={"month":self.month.replace("-","")}).status_code,422)
+        self.write("PUT","/api/months/"+self.month,{"published":False,"deadline":self.month+"-28"})
+        self.write("PUT","/api/months/"+self.month,{"published":True})
+        self.assertEqual(self.client.get("/api/schedule",params={"month":self.month}).json()["month"]["deadline"],self.month+"-28")
+        self.write("PUT","/api/months/"+self.month,{"published":True})
+        self.login("dolgozo")
+        self.assertEqual(sum("Publikálták" in x["text"] for x in self.client.get("/api/notifications").json()),1)
+    def test_request_assignment_validation(self):
+        self.login("dolgozo")
+        self.write("POST","/api/requests",{"kind":"absence","day":self.month+"-25","assignment_id":99999},201)
+        mine=self.client.get("/api/my-assignments",params={"month":self.month}).json()
+        self.assertTrue(mine)
+        a=mine[0]
+        rid=self.write("POST","/api/requests",{"kind":"offer","day":a["day"],"assignment_id":a["id"]},201)["id"]
+        self.write("POST","/api/requests",{"kind":"offer","day":a["day"],"assignment_id":a["id"]},409)
+        self.login()
+        self.write("DELETE","/api/assignments/"+str(a["id"]))
+        self.login("dolgozo")
+        self.assertEqual(next(r for r in self.client.get("/api/requests").json() if r["id"]==rid)["status"],"cancelled")
 if __name__=="__main__": unittest.main()

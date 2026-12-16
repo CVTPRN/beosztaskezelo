@@ -3,6 +3,7 @@ import calendar
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import sqlite3
 from contextlib import contextmanager, asynccontextmanager
@@ -24,14 +25,20 @@ SECRET = os.environ.get("DEMO_PASSWORD", "Helyi-demo-2026!")
 def now(): return datetime.now(timezone.utc).isoformat()
 def month_now(): return date.today().strftime("%Y-%m")
 def fail(code, message): raise HTTPException(code, message)
+MONTH_RE = re.compile(r"\d{4}-\d{2}")
+DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 def valid_month(month):
+    # Strict YYYY-MM: Python 3.11+ fromisoformat also accepts e.g. "2026W51", which would break LIKE 'YYYY-MM%' queries.
     try:
-        if len(month) != 7: raise ValueError()
+        if not isinstance(month, str) or not MONTH_RE.fullmatch(month): raise ValueError()
         d = date.fromisoformat(month + "-01")
         return d.year, d.month
     except (ValueError, TypeError): fail(422, "Érvénytelen hónap.")
 def valid_date(value):
-    try: return date.fromisoformat(value)
+    # Strict YYYY-MM-DD: days are stored and compared as text, so "20261215" or "2026-W51-2" must be rejected.
+    try:
+        if not isinstance(value, str) or not DATE_RE.fullmatch(value): raise ValueError()
+        return date.fromisoformat(value)
     except (ValueError, TypeError): fail(422, "Érvénytelen dátum.")
 def digest(token): return hashlib.sha256(token.encode()).hexdigest()
 def password_hash(password, salt):
@@ -244,6 +251,11 @@ def schedule(month:str,u=Depends(current)):
         state=one(c,"SELECT * FROM months WHERE month=?",(month,)) or {"month":month,"published":0,"deadline":None}
         data=rows(c,"SELECT a.*,e.name employee,p.name position FROM assignments a JOIN employees e ON e.id=a.employee_id JOIN positions p ON p.id=a.position_id WHERE day LIKE ? ORDER BY day,e.name",(month+"%",)) if state["published"] or u["role"]=="admin" else []
         return {"month":state,"days":calendar.monthrange(y,m)[1],"assignments":data,"hours":sum(SHIFT_HOURS[r["shift"]] for r in data)}
+@app.get("/api/my-assignments")
+def my_assignments(month:str,u=Depends(current)):
+    valid_month(month)
+    with db() as c:
+        return rows(c,"SELECT a.id,a.day,a.shift,p.name position FROM assignments a JOIN positions p ON p.id=a.position_id WHERE a.employee_id=? AND a.day LIKE ? ORDER BY a.day",(u["employee_id"],month+"%"))
 @app.post("/api/assignments",status_code=201)
 def add_assignment(a:Assignment,u=Depends(admin)):
     with db() as c:
@@ -253,7 +265,10 @@ def delete_assignment(id:int,u=Depends(admin)):
     with db() as c:
         a=one(c,"SELECT * FROM assignments WHERE id=?",(id,))
         if not a: fail(404,"Műszak nem található.")
-        ensure_draft(c,a["day"][:7]); c.execute("DELETE FROM assignments WHERE id=?",(id,)); audit(c,u,"assignment.delete",str(id)); return {"ok":True}
+        ensure_draft(c,a["day"][:7])
+        for r in rows(c,"SELECT id,employee_id FROM requests WHERE assignment_id=? AND kind IN ('offer','swap') AND status='pending'",(id,)):
+            c.execute("UPDATE requests SET status='cancelled' WHERE id=?",(r["id"],)); notify(c,r["employee_id"],f"Kérelem #{r['id']}: a műszakot törölték, a kérelem visszavonva.")
+        c.execute("DELETE FROM assignments WHERE id=?",(id,)); audit(c,u,"assignment.delete",str(id)); return {"ok":True}
 @app.post("/api/schedule/generate")
 def generate(g:Generate,u=Depends(admin)):
     y,m=valid_month(g.month)
@@ -287,9 +302,11 @@ def month_state(month:str,s:MonthState,u=Depends(admin)):
     valid_month(month)
     if s.deadline: valid_date(s.deadline)
     with db() as c:
-        c.execute("INSERT INTO months(month,published,deadline) VALUES(?,?,?) ON CONFLICT(month) DO UPDATE SET published=excluded.published,deadline=excluded.deadline",(month,int(s.published),s.deadline))
+        old=one(c,"SELECT published,deadline FROM months WHERE month=?",(month,)) or {"published":0,"deadline":None}
+        deadline=s.deadline if "deadline" in s.model_fields_set else old["deadline"]
+        c.execute("INSERT INTO months(month,published,deadline) VALUES(?,?,?) ON CONFLICT(month) DO UPDATE SET published=excluded.published,deadline=excluded.deadline",(month,int(s.published),deadline))
         audit(c,u,"month.publish" if s.published else "month.draft",month)
-        if s.published:
+        if s.published and not old["published"]:
             for e in rows(c,"SELECT id FROM employees WHERE active=1"): notify(c,e["id"],f"Publikálták a(z) {month} havi tesztbeosztást.")
         return {"ok":True}
 @app.get("/api/requests")
@@ -306,10 +323,13 @@ def create_request(r:WorkRequest,u=Depends(current)):
     with db() as c:
         state=one(c,"SELECT deadline FROM months WHERE month=?",(r.day[:7],))
         if r.kind in ("shift_request","day_off") and state and state["deadline"] and date.today()>valid_date(state["deadline"]): fail(409,"A kérelmi határidő lejárt.")
+        assignment_id=None
         if r.kind in ("offer","swap"):
             a=one(c,"SELECT * FROM assignments WHERE id=? AND employee_id=?",(r.assignment_id,u["employee_id"]))
-            if not a or a["day"]!=r.day: fail(422,"Saját műszakazonosító és egyező dátum szükséges.")
-        id=c.execute("INSERT INTO requests(employee_id,kind,day,end_day,note,assignment_id,created) VALUES(?,?,?,?,?,?,?)",(u["employee_id"],r.kind,r.day,end.isoformat(),r.note,r.assignment_id,now())).lastrowid
+            if not a or a["day"]!=r.day or end!=start: fail(422,"Saját műszakazonosító és egyező dátum szükséges.")
+            if one(c,"SELECT 1 FROM requests WHERE assignment_id=? AND kind IN ('offer','swap') AND status='pending'",(a["id"],)): fail(409,"Erre a műszakra már van függő felajánlás vagy csereigény.")
+            assignment_id=a["id"]
+        id=c.execute("INSERT INTO requests(employee_id,kind,day,end_day,note,assignment_id,created) VALUES(?,?,?,?,?,?,?)",(u["employee_id"],r.kind,r.day,end.isoformat(),r.note,assignment_id,now())).lastrowid
         audit(c,u,"request.create",str(id)); return {"id":id}
 @app.put("/api/requests/{id}")
 def decide(id:int,d:Decision,u=Depends(current)):
