@@ -1,0 +1,15 @@
+services:
+  app:
+    build: .
+    ports:
+      # localhost only by default; set BIND_ADDR=0.0.0.0 AND a custom DEMO_PASSWORD to expose on the network
+      - "${BIND_ADDR:-127.0.0.1}:8000:8000"
+    environment:
+      BIND_ADDR: ${BIND_ADDR:-127.0.0.1}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      BEOSZTAS_DB: /app/data/demo.sqlite3
+    volumes:
+      - beosztas-data:/app/data
+volumes:
+  beosztas-data:

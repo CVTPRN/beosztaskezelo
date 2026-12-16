@@ -5,18 +5,26 @@ import { $, h, str, toast, skeleton, closeModal, currentMonth, addMonths, fmtMon
 import { createViews } from "./views.js";
 
 const state = { session: null, month: currentMonth(), staff: null, summary: null, page: null };
+const byId = (list) => new Map(list.map((x) => [x.id, x]));
 const ctx = {
   state,
   isAdmin: () => state.session?.role === "admin",
+  isManager: () => ["admin", "manager"].includes(state.session?.role),
   refresh: () => render({ keepScroll: true }),
+  /** Organisation + employees, cached until invalidated. */
   async loadStaff() {
     if (!state.staff) {
-      const [employees, positions] = await Promise.all([get("/employees"), get("/positions")]);
-      state.staff = { employees, positions };
+      const [org, employees] = await Promise.all([get("/org"), get("/employees")]);
+      state.staff = {
+        ...org, employees,
+        emp: byId(employees), pos: byId(org.positions), st: byId(org.shift_types), comp: byId(org.competencies), sec: byId(org.sections),
+        activeShifts: org.shift_types.filter((s) => s.active), activePositions: org.positions.filter((p) => p.active),
+      };
     }
     return state.staff;
   },
   invalidateStaff: () => { state.staff = null; },
+  navigate: (page) => navigate(page),
 };
 const { routes, actions, pages } = createViews(ctx);
 const DEFAULT_PAGE = "attekintes";
@@ -32,12 +40,16 @@ function hashFor(page, month = state.month) {
   return `#/${page}` + (routes[page]?.monthly && month !== currentMonth() ? `?honap=${month}` : "");
 }
 function navigate(page) {
-  const target = hashFor(page);
+  const target = page.includes("?") ? `#/${page}` : hashFor(page);
   if (location.hash === target) render(); else location.hash = target;
 }
 function setMonth(month) {
   state.month = month;
-  const target = hashFor(state.page || DEFAULT_PAGE, month);
+  const { params } = parseHash();
+  params.delete("honap");
+  const extra = params.toString();
+  let target = hashFor(state.page || DEFAULT_PAGE, month);
+  if (extra) target += (target.includes("?") ? "&" : "?") + extra;
   if (location.hash !== target) history.replaceState(null, "", target);
   render({ keepScroll: true });
 }
@@ -46,13 +58,13 @@ function setMonth(month) {
 function renderNav(active) {
   const sections = new Map();
   for (const [key, r] of Object.entries(routes)) {
-    if (r.admin && !ctx.isAdmin()) continue;
+    if (r.hidden || (r.admin && !ctx.isAdmin()) || (r.manager && !ctx.isManager()) || (r.employee && !state.session?.employee_id)) continue;
     if (!sections.has(r.section)) sections.set(r.section, []);
     sections.get(r.section).push([key, r]);
   }
   $("#nav").innerHTML = str([...sections].map(([name, items]) => h`<div class="nav-section"><span class="nav-title">${name}</span>
     ${items.map(([key, r]) => h`<a href="#/${key}" class="${key === active ? "active" : ""}" ${key === active ? h`aria-current="page"` : ""}>
-      <span class="ico" aria-hidden="true">${r.ico}</span><span class="label">${r.title}</span>${r.soon ? h`<span class="soon">hamarosan</span>` : h`<span class="badge ${r.badgeTone || ""}" data-badge="${key}" hidden></span>`}</a>`)}</div>`));
+      <span class="ico" aria-hidden="true">${r.ico}</span><span class="label">${r.navTitle || r.title}</span><span class="badge ${r.badgeTone || ""}" data-badge="${key}" hidden></span></a>`)}</div>`));
 }
 async function updateBadges() {
   try {
@@ -74,7 +86,7 @@ async function render({ keepScroll = false } = {}) {
   const m = params.get("honap");
   const route = routes[page];
   if (route?.monthly) state.month = m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) ? m : currentMonth();
-  const blocked = route?.admin && !ctx.isAdmin();
+  const blocked = (route?.admin && !ctx.isAdmin()) || (route?.manager && !ctx.isManager()) || (route?.employee && !state.session?.employee_id);
   const meta = !route ? { title: "Az oldal nem található", subtitle: "404-es hiba" } : blocked ? { title: "Hozzáférés megtagadva", subtitle: "403-as hiba" } : route;
   const changedPage = page !== lastPage;
   state.page = page; lastPage = page;
@@ -121,7 +133,7 @@ function boot(session) {
   state.session = session; setCsrf(session.csrf);
   $("#login").hidden = true; $("#app").hidden = false;
   const name = session.name || session.username;
-  $("#identity").innerHTML = str(h`<span class="avatar" aria-hidden="true">${name.split(" ").map((x) => x[0]).join("").slice(0, 2)}</span><span><b>${name}</b><small>${ctx.isAdmin() ? "Adminisztrátor" : "Dolgozó"} · ${session.username}</small></span>`);
+  $("#identity").innerHTML = str(h`<span class="avatar" aria-hidden="true">${name.split(" ").map((x) => x[0]).join("").slice(0, 2)}</span><span><b>${name}</b><small>${session.role_label || session.role} · ${session.username}</small></span>`);
   $("#today").textContent = fmtDateLong(todayStr());
   lastPage = null;
   render();

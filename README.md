@@ -1,68 +1,74 @@
-# Beosztáskezelő – önálló tesztkörnyezet (v0.1)
+# Beosztáskezelő v0.2 – sürgősségi osztály (tesztkörnyezet)
 
-Új, magyar nyelvű beosztáskezelő alkalmazás, független backenddel és modern reszponzív felülettel. Az összes kezdeti rekord szintetikus. Nem csatlakozik külső intézményi rendszerhez, nem tartalmaz eredeti kódot, HAR-fájlt, valós munkatársi adatot vagy arculati elemeket.
+Magyar nyelvű webalkalmazás egy **fiktív** sürgősségi osztály havi munkarendjének tervezésére, ellenőrzésére és automatikus generálására (Google OR-Tools CP-SAT).
+**Kizárólag kitalált adatokkal működő tesztkörnyezet.** Éles egészségügyi használat előtt az üzleti logika, a munkajogi szabályok, az intézményi minimumfeltételek és az információbiztonság validálása szükséges.
 
-## Helyi indítás (Windows PowerShell)
+| Komponens | Technológia |
+|---|---|
+| Backend | Python 3.12+, FastAPI, SQLAlchemy 2, Alembic |
+| Adatbázis | SQLite (PostgreSQL-re átállítható: `DATABASE_URL`) |
+| Optimalizálás | Google OR-Tools CP-SAT |
+| Frontend | Build nélküli ES-modulos SPA (`frontend/`) |
+| Riport | openpyxl (Excel), reportlab (PDF) |
+| Teszt | pytest (ideiglenes SQLite) + Playwright böngészős ellenőrzés |
 
-```powershell
-git clone https://github.com/CVTPRN/beosztaskezelo.git
-cd beosztaskezelo
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
+## Indítás
+
+### Bash
+```bash
+./scripts/run.sh                       # első indításkor .venv + függőségek; http://127.0.0.1:8000
+```
+Az első indítás lefuttatja a migrációkat és létrehozza a fiktív osztályt és a 95 munkavállalót (`data/demo.sqlite3`).
+Kézi telepítés: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python -m uvicorn backend.app:app --host 127.0.0.1`.
+
+Adatbázis újralétrehozása: `.venv/bin/python -m scripts.seed_fake --reset [--demo-activity]`
+(a `--demo-activity` a következő hónapra 25 dolgozónál túlóravállalást is rögzít).
+
+### Docker
+```bash
+docker compose up --build              # csak 127.0.0.1:8000-en érhető el
+```
+Hálózati elérés: `.env` fájlban (minta: `.env.example`) `BIND_ADDR=0.0.0.0` **és** egyedi, legalább 12 karakteres `DEMO_PASSWORD`. Ezek nélkül az alkalmazás nem indul el nem-localhost címen, és az alapjelszóval létrehozott adatbázist sem hajlandó hálózatra kitenni.
+
+## Tesztfiókok
+Jelszó helyi futtatásnál: `Helyi-demo-2026!` (vagy a megadott `DEMO_PASSWORD`).
+
+| Fiók | Szerepkör |
+|---|---|
+| `admin` | adminisztrátor (teljes konfiguráció, fiókok, auditnapló) |
+| `vezeto` | vezető: beosztás szerkesztése, generálás, jóváhagyás, publikálás, kérelmek |
+| `dolgozo` (= `dolgozo001`), `dolgozo001`–`dolgozo095` | dolgozó: saját beosztás, igénynaptár, kérelmek, műszakpiac |
+
+## Fő funkciók
+- **Szervezet:** részlegek, pozíciók (összevont egységek, pl. F/6+F/ül), min/max létszám (18/29 fő műszakonként), eltérő létszámszabályok dátumra, ünnepnapra, időszakra, a hét napjára, műszaktípusra.
+- **Kompetenciák:** Járó < Fekvő < Őrző < Sokktalanító hierarchia (szerkeszthető), dolgozónkénti kivételek; Triázs és Műszakvezető önálló (egy műszakvezető egyszerre egy pozíción).
+- **Szabálymotor** (hard/soft, verziózott): max. 6 egymást követő nap, preferált 3, 11 óra pihenő, éjszaka után nem nappal, nincs átfedés; hónaphatáron is ellenőriz.
+- **Munkaidőkeret:** munkanap × 8 óra × arány, ünnep/áthelyezett nap, jóváírt távollét, áthozott egyenleg; túlóra csak dolgozói vállalás és engedély esetén.
+- **Igénynaptár:** N/É/bármely/nem dolgozna/szabadság, preferált hely, túlóra; leadási határidő, leadási állapot.
+- **CP-SAT generálás:** kétfázisú (1. létszámhiány minimalizálása, 2. súlyozott cél), zárolt műszakok megtartása, diagnosztika hiány esetén, időkorlát, véletlenmag, „bizonyítottan hiányos” vs. „időkorlát miatt hiányos” megkülönböztetés.
+- **Szerkesztő:** havi/heti/napi és pozíciónkénti nézet, drag-and-drop, szerveroldali validáció, zárolás, verziók és visszaállítás, jóváhagyás → publikálás.
+- **Műszakátadás publikált hónapban:** felajánlás → átvétel → vezetői jóváhagyás (ellenőrzés, tranzakció, új verzió, audit).
+- **Dashboard és export:** lefedettség, hiány, szabálysértés, preferenciák, órakeret, túlóra, éjszakai/hétvégi eloszlás, Excel és PDF.
+
+## Konfiguráció
+| Változó | Alapérték | Jelentés |
+|---|---|---|
+| `BIND_ADDR` | `127.0.0.1` | hallgatott/publikált cím; nem-localhost esetén egyedi jelszó kötelező |
+| `DEMO_PASSWORD` | – | a seedelt fiókok jelszava (min. 12 karakter hálózati módban) |
+| `BEOSZTAS_DB` / `DATABASE_URL` | `data/demo.sqlite3` | adatbázis |
+| `COOKIE_SECURE` | `0` | `1` HTTPS mögött |
+| `PBKDF2_ITERATIONS` | 310000 | jelszóhash iterációk (tesztekben kisebb) |
+
+Az üzleti szabályok, súlyok, létszámok, kompetenciák a felületen (Adminisztráció menü) módosíthatók, forráskód-módosítás nélkül.
+
+## Tesztek
+```bash
+.venv/bin/python -m pytest -m "not slow"   # ~1,5 perc
+.venv/bin/python -m pytest -m slow         # 95 fős teljes havi generálás (~45 mp)
 ```
 
-Linux/macOS: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000`.
-
-- UI: http://127.0.0.1:8000
-- Interaktív API dokumentáció: http://127.0.0.1:8000/docs
-- Health: http://127.0.0.1:8000/api/health
-
-A SQLite adatbázis automatikusan készül: `data/demo.sqlite3`. Első indításkor két **helyi, szintetikus tesztfiók** jön létre: `admin` és `dolgozo`; tesztjelszó mindkettőhöz: `Helyi-demo-2026!`. Saját tesztjelszó megadható a DEMO_PASSWORD környezeti változóval az adatbázis első létrehozása előtt. A BEOSZTAS_DB változóval másik fájl választható. A két fiók az eredeti alkalmazástól független, csak a helyi demonstrációhoz használható.
-
-### Fiktív tesztadatok (100 munkatárs)
-
-```powershell
-.\.venv\Scripts\python.exe -m scripts.seed_fake            # hozzáadja a meglévő adatbázishoz
-.\.venv\Scripts\python.exe -m scripts.seed_fake --reset    # törli az adatbázist és újratölti
-```
-
-Véletlenszerűen generált, kitalált nevek és adatok: munkatársak, kompetenciák, előző havi (publikált) és aktuális havi (tervezet) beosztás, kérelmek, felajánlások, preferenciák, értékelések, értesítések, eszközök, dokumentumok. A beosztás az alkalmazás saját szabályellenőrzésén megy át. Belépési fiókok: `dolgozo001` … `dolgozo100`, ugyanazzal a tesztjelszóval. Opciók: `--count`, `--seed`, `--no-accounts`.
-
-## Funkciók
-
-- Havi rácsos beosztás; napi, éjszakai, rövid műszak; hozzáadás, törlés, publikálás, zárolás, határidő.
-- Munkatársak, órakeret, aktív/inaktív státusz, pozíciók, kompetenciák és kapacitások.
-- Szerveroldali ellenőrzés: egy műszak/nap, kompetencia, kapacitás, havi órakeret, jóváhagyott távollét, egyszerű éjszakai pihenőszabály.
-- Egyszerű opcionális tervezetgenerátor a megadott pozícióra, időszakra és létszámra; előnézet és hiánylista.
-- Szabadnap, távollét, betegség, műszakigény, túlóra, csereigény, ötlet: létrehozás, elbírálás (kategóriától függően), visszavonás.
-- Felajánlás és műszakátvétel tervezetben, tranzakcióval és ütközésvizsgálattal. A csereigény rögzítése működik, kétoldalú csere/jóváhagyási workflow még nincs kész.
-- Túlórapreferencia; dokumentumverziózás és tudomásulvétel; eszközök állapota; egyszerű önértékelés/admin értékelés; értesítések; auditnapló.
-- Két szerepkör, jelszóhash, adatbázisos munkamenet, CSRF-token, szerveroldali admin ellenőrzés.
-
-## Teszt
-
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-## Korlátok és következő lépések
-
-A demo nem egy az egyben az eredeti termék. Nem tartalmaz valós klinikai szabályokat, munkaügyi megfelelőség-ellenőrzést, egyetemi SSO-t, éles felhasználó-kezelést, teljes többirányú cserefolyamatot, teljes értékelési ciklust, betegkísérő-specifikus jogosultságokat, integrációkat, e-mailküldést vagy éles optimalizálót. Az egyszerű tesztgenerátor nem garantálja az intézményi lefedettséget és biztonságot. A szerepkörök és adatmodell saját tervezésűek; ügyfélvalidáció szükséges.
-
-Kizárólag helyi, nem éles környezetben, 127.0.0.1 címen futtasd. Ismert demójelszó, központi hitelesítés, éles jogosultsági és adatvédelmi audit, TLS, biztonsági mentés, monitoring, rate limit és további biztonsági tesztek hiánya miatt nem publikálható éles szolgáltatásként. Az SQLite fájlt és a nyers HAR-fájlokat a Git kizárja; soha ne importálj valós munkatársi adatot ebbe a demóba.
-
-## Architektúra
-
-- `backend/app.py`: FastAPI REST, SQLite sémák, validáció, munkamenetek és üzleti logika
-- `frontend/`: build nélküli ES modulok, valódi API-hívásokkal
-  - `app.js` – munkamenet, hash-alapú útvonalak (`#/beosztas?honap=2026-12`), menü és számjelvények
-  - `views.js` – oldalak, műveletek, 404/403/hiba- és „fejlesztés alatt” képernyők
-  - `ui.js` – biztonságos (escape-elő) sablonozás, formázás, értesítések, dialógusok
-  - `api.js` – API-kliens, CSRF, magyar hibaüzenetek, lejárt munkamenet kezelése
-  - `error.html` – szerveroldali hibaoldal (pl. ismeretlen cím → 404)
-- Hibakezelés: az API minden hibát magyar `detail` üzenettel ad vissza; a 422-es válasz mezőnkénti `errors` listát is tartalmaz, az 500-as válasz naplózott hibaazonosítót.
-- `tests/`: ideiglenes SQLite adatbázison futó API integrációs tesztek
-- `data/`: helyben létrejövő, Gitből kizárt adatbázis
-
-A korábbi statikus prototípus a Git historyban megmaradt.
+## Dokumentáció
+- [docs/architecture.md](docs/architecture.md) – architektúra
+- [docs/database.md](docs/database.md) – adatbázis
+- [docs/api.md](docs/api.md) – API (élő Swagger: `/docs`)
+- [docs/test-report.md](docs/test-report.md) – tesztjelentés, ismert korlátok, feltételezések
